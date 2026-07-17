@@ -1,0 +1,18 @@
+# Reference plugin manifest for the built-in Gmail/IMAP mail collector/sender.
+# Matches quietdesk.models.PluginManifest exactly — see SPEC.md §12.
+
+name: mail_imap
+version: 0.1.0
+protocol_version: "1.0"
+reactions: none
+fixed_reactions: []
+voice_attachments: true   # audio attachments are downloaded to ~/.quietdesk/media/
+read_cursor: true         # IMAP \Seen is a true per-message flag (STORE +FLAGS \Seen)
+platforms:
+  - macos
+  - windows
+  - linux
+collector_module: quietdesk.collectors.mail_imap
+collector_class: GmailImapCollector
+sender_module: quietdesk.outbox.senders
+sender_class: GmailImapSender

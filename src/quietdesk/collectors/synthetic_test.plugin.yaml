@@ -1,0 +1,20 @@
+# Development/testing-only fake collector manifest — NOT a real integration.
+# Exists purely to exercise the plugin-loading + ingestion/classification
+# pipeline end-to-end (SPEC.md's I1 "live collectors -> classifier pipeline"
+# milestone) without live Slack/Telegram/mail credentials, which don't exist
+# yet. Never register a `sources` row with kind='synthetic_test' outside of
+# tests or local dev smoke-runs.
+
+name: synthetic_test
+version: 0.1.0
+protocol_version: "1.0"
+reactions: none
+fixed_reactions: []
+voice_attachments: false
+read_cursor: false
+platforms:
+  - macos
+  - windows
+  - linux
+collector_module: quietdesk.collectors.synthetic_test
+collector_class: SyntheticTestCollector

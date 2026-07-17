@@ -1,0 +1,22 @@
+# Reference plugin manifest for the built-in macOS Accessibility fallback
+# collector (SPEC.md §3's fallback ladder, rung 2). Matches
+# quietdesk.models.PluginManifest exactly — see SPEC.md §12.
+#
+# collector_module/collector_class below are speculative: as of writing,
+# quietdesk.models.PluginManifest has no field pointing at the concrete
+# Python class backing a plugin (a parallel stream may add exactly that).
+# Pydantic v2's default `extra` behavior is "ignore" (verified directly
+# against quietdesk.models.PluginManifest, not assumed), so these two extra
+# keys are harmless today and simply become live once that field lands.
+
+name: accessibility_macos
+version: 0.1.0
+protocol_version: "1.0"
+collector_module: quietdesk.collectors.accessibility_macos
+collector_class: AccessibilityCollector
+reactions: none           # read-only UI scrape — cannot add/remove a reaction
+fixed_reactions: []
+voice_attachments: false  # no attachment access from a raw accessibility-tree scrape
+read_cursor: false        # no way to mark anything read via a read-only text scrape
+platforms:
+  - macos                 # AXUIElement / pyobjc-framework-ApplicationServices is macOS-only

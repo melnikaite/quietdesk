@@ -1,0 +1,11 @@
+-- Additive extension for the persisted per-session turn queue (SPEC.md §7):
+-- distinguishes daemon-driven batch turns from interactive ones so the queue
+-- can cap "concurrent daemon-driven batch turns" specifically, per SPEC.md
+-- §7 ("A configurable cap on concurrent daemon-driven batch turns ...
+-- interactive turns are never capped") -- the cap must key off how a turn
+-- originated, not off `mode` (headless/interactive is a permission setting,
+-- not an origin). See src/quietdesk/agent/queue.py.
+--
+-- Safe/additive: NOT NULL with a default, so existing rows and any code that
+-- doesn't yet know about `origin` keep working unchanged.
+ALTER TABLE turn_queue ADD COLUMN origin TEXT NOT NULL DEFAULT 'interactive';

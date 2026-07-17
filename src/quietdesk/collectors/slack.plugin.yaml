@@ -1,0 +1,20 @@
+# Reference plugin manifest for the built-in Slack collector/sender.
+# Matches quietdesk.models.PluginManifest exactly — see SPEC.md §12. Built-in
+# collectors load through the same dynamic-loader mechanism as user-added
+# plugins, so this file is the concrete contract a later loader stream reads.
+
+name: slack
+version: 0.1.0
+protocol_version: "1.0"
+reactions: any            # Slack supports arbitrary custom :emoji: reactions
+fixed_reactions: []       # not applicable when reactions == any
+voice_attachments: true   # audio files are downloaded to ~/.quietdesk/media/
+read_cursor: true         # conversations.mark implements an explicit read cursor
+platforms:
+  - macos
+  - windows
+  - linux
+collector_module: quietdesk.collectors.slack
+collector_class: SlackCollector
+sender_module: quietdesk.outbox.senders
+sender_class: SlackSender

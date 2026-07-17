@@ -1,0 +1,17 @@
+-- Lets the daemon poll loop skip a reclassification LLM call when a
+-- thread's content genuinely hasn't changed since it was last classified
+-- (main.py's _classify_and_link_task) -- classification is cheap, but
+-- "cheap" isn't "free": re-poll windows re-deliver already-seen messages on
+-- every poll interval, and without this a thread with no real activity
+-- gets a fresh Gemma call every poll_interval_seconds forever.
+--
+-- `last_classified_fingerprint` (not just a timestamp) is deliberate: a
+-- reaction added to an OLD message doesn't change that message's `ts`, and
+-- SPEC.md's "a reaction is a reclassification trigger too" must still fire
+-- in that case -- a plain last_message_at-vs-last_classified_at timestamp
+-- comparison would silently defeat that. The fingerprint (message count +
+-- latest ts/edited_at + reaction count, see main.py's _thread_fingerprint)
+-- changes on a new message, an edit, OR a new/removed reaction, so it
+-- can't accidentally skip a classification a real content/reaction change
+-- should have triggered.
+ALTER TABLE threads ADD COLUMN last_classified_fingerprint TEXT;

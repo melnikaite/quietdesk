@@ -1,0 +1,57 @@
+# Copy this to ~/.quietdesk/config.yaml and adjust. Nothing secret goes here —
+# source credentials (Slack token, Telegram api_id/hash, mail auth, Graph app
+# registration) are added from the Settings page in the UI and stored in the
+# `sources` table inside ~/.quietdesk/quietdesk.db, not in this file.
+
+data_dir: ~/.quietdesk
+
+server:
+  host: 127.0.0.1
+  port: 8400
+
+llm:
+  base_url: http://127.0.0.1:1240/v1
+  model: gemma-4-e4b-it-qat-q4_0
+  reasoning_effort: none   # do not change — see config.py docstring
+  # base_url doesn't have to be local — any OpenAI-compatible endpoint works
+  # (a hosted provider, a shared team instance). If it requires auth, set
+  # the key via the QUIETDESK_LLM__API_KEY environment variable —
+  # NEVER as a real value here or in config.yaml (both can end up committed
+  # or shared). Leave unset for an unauthenticated local server.
+
+classification:
+  char_budget: 12000       # see SPEC.md §4.4; revisit after the stream-B benchmark
+  repair_attempts: 2
+  # clients_yaml_path: ~/.quietdesk/clients.yaml
+  # SPEC.md §4 point 3: a static client->environment mapping fed to Gemma as
+  # classification context. Not a strictly-parsed schema, just a text blob —
+  # keep it simple, e.g.:
+  #
+  #   clients:
+  #     - name: Acme
+  #       environments:
+  #         prod: acme-prod.example.com
+  #         demo: acme-demo.example.com
+  #     - name: Globex
+  #       environments:
+  #         prod: globex.example.com
+
+daemon:
+  batch_turn_concurrency: 3
+  batch_debounce_seconds: 300
+  poll_interval_seconds: 60
+  ongoing_folder_enabled: false   # v2 write-only ~/ongoing/ folder projection, SPEC.md §8/§13
+  # self_review_interval_seconds: 604800   # e.g. weekly (SPEC.md §6). Unset (the default) disables
+  # scheduled self-review entirely -- on-demand self-review (run_self_review / GET /api/self_review)
+  # keeps working regardless.
+
+notifications:
+  urgency_threshold: 3
+  prod_action_required_always_notifies: true
+
+voice:
+  stt_model: whisper-large-q5_0   # served by the same LocalAI instance as llm.base_url, see SPEC.md §9
+  tts_base_url: http://127.0.0.1:9876
+  tts_enabled: false               # opt-in only -- see config.py VoiceConfig docstring
+  # tts_base_url can be remote too; set QUIETDESK_VOICE__TTS_API_KEY (env
+  # var only, same rule as llm.api_key above) if it requires auth.

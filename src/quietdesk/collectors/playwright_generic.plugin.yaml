@@ -1,0 +1,24 @@
+# Reference plugin manifest for the built-in generic Playwright fallback
+# collector (SPEC.md §3's fallback ladder, rung 4). Matches
+# quietdesk.models.PluginManifest exactly — see SPEC.md §12.
+#
+# collector_module/collector_class below are speculative: as of writing,
+# quietdesk.models.PluginManifest has no field pointing at the concrete
+# Python class backing a plugin (a parallel stream may add exactly that).
+# Pydantic v2's default `extra` behavior is "ignore" (verified directly
+# against quietdesk.models.PluginManifest, not assumed), so these two extra
+# keys are harmless today and simply become live once that field lands.
+
+name: playwright_generic
+version: 0.1.0
+protocol_version: "1.0"
+collector_module: quietdesk.collectors.playwright_generic
+collector_class: PlaywrightCollector
+reactions: none           # read-only DOM scrape — cannot add/remove a reaction
+fixed_reactions: []
+voice_attachments: false  # no attachment access from a generic DOM text scrape
+read_cursor: false        # no way to mark anything read via a read-only DOM scrape
+platforms:                # genuinely cross-platform — Playwright/Chromium runs on all three
+  - macos
+  - windows
+  - linux

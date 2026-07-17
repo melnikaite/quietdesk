@@ -1,0 +1,276 @@
+/* quietdesk — settings page styling. Reuses static/app.css's custom
+   properties (--bg, --bg-alt, --fg, --border, --accent, --chip-bg, ...) for
+   light/dark parity with the main app; this file only adds settings-page
+   layout, not a second design system. */
+
+.settings-body { overflow-y: auto; }
+
+.settings-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 1rem 3rem;
+}
+
+.settings-topbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1rem;
+}
+.settings-topbar h1 { font-size: 1.2rem; margin: 0; }
+.back-link { font-size: 0.9rem; }
+
+.settings-tabs {
+  display: flex;
+  gap: 0.4rem;
+  margin-bottom: 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+.tab-btn {
+  background: none;
+  border: none;
+  padding: 0.5rem 0.9rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+  color: var(--fg-muted);
+  border-bottom: 2px solid transparent;
+}
+.tab-btn:hover { color: var(--fg); }
+.tab-btn.active { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+
+.settings-section h2 { margin-top: 0; font-size: 1.05rem; }
+.settings-section h3 { font-size: 0.95rem; margin-top: 2rem; }
+.settings-hint { color: var(--fg-muted); font-size: 0.85rem; margin-top: -0.4rem; }
+
+.settings-list { display: flex; flex-direction: column; gap: 0.6rem; margin-bottom: 1rem; }
+
+.settings-row {
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.7rem 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.settings-row-main { min-width: 0; }
+.settings-row-title { font-weight: 600; display: flex; align-items: center; gap: 0.5rem; }
+.settings-row-sub { font-size: 0.8rem; color: var(--fg-muted); }
+.settings-row-controls { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.settings-row-controls select {
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.85rem;
+}
+.settings-row-controls button {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: none;
+  border-radius: 6px;
+  padding: 0.35rem 0.8rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+.settings-row-controls button.secondary {
+  background: transparent;
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+}
+
+.status-badge {
+  font-size: 0.7rem;
+  border-radius: 999px;
+  padding: 0.05rem 0.5rem;
+  background: var(--chip-bg);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.status-badge.status-ok { color: var(--green); }
+.status-badge.status-error { color: var(--red); }
+.status-badge.status-unconfigured { color: var(--fg-muted); }
+
+.project-row { flex-direction: column; align-items: stretch; }
+.project-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem 0.75rem;
+}
+.field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+}
+.field-label input, .field-label textarea {
+  font-family: inherit;
+  font-size: 0.88rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}
+.field-label:has(.proj-hints) { grid-column: 1 / -1; }
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 460px;
+}
+.settings-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+.settings-form label.inline { flex-direction: row; align-items: center; gap: 0.4rem; }
+.settings-form input[type="text"],
+.settings-form input[type="number"],
+.settings-form textarea {
+  font-family: inherit;
+  font-size: 0.9rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}
+.checkbox-label { display: flex; align-items: center; gap: 0.4rem; flex-direction: row !important; }
+.checkbox-label.inline { font-size: 0.82rem; }
+.settings-form button {
+  align-self: flex-start;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: none;
+  border-radius: 6px;
+  padding: 0.45rem 1rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+/* --- Prompt inspector --- */
+
+.prompt-toolbar { margin-bottom: 0.75rem; }
+.inline-field {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+.inline-field select {
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.85rem;
+}
+
+.prompt-component-row { align-items: flex-start; }
+.prompt-component-content {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem 0.6rem;
+  margin: 0.4rem 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 12rem;
+  overflow-y: auto;
+}
+
+.prompt-preview {
+  margin: 1rem 0 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.85rem;
+  background: var(--bg-alt);
+}
+.prompt-preview summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+.prompt-preview-toolbar { margin: 0.5rem 0; }
+.prompt-preview-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.6rem 0.75rem;
+  max-height: 24rem;
+  overflow-y: auto;
+}
+
+.replay-results { margin-top: 0.75rem; }
+.replay-table-wrap { overflow-x: auto; max-width: 100%; }
+.replay-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.78rem;
+}
+.replay-table th, .replay-table td {
+  border: 1px solid var(--border);
+  padding: 0.4rem 0.5rem;
+  vertical-align: top;
+  text-align: left;
+}
+.replay-table th { background: var(--chip-bg); }
+.replay-table pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.replay-table tr.replay-changed td { background: var(--new-bg); }
+
+.self-review-card { align-items: flex-start; }
+
+/* --- Add integration (SPEC.md §8/§12) --- */
+
+.add-source-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.85rem;
+}
+.kind-btn {
+  background: var(--bg-alt);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.3rem 0.8rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.kind-btn.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.add-source-form { max-width: 460px; }
+.add-source-error:not([hidden]) { color: var(--red); }
+.oauth-status { font-size: 0.85rem; }
+.oauth-status a { color: var(--accent); }
+
+@media (max-width: 560px) {
+  .project-fields { grid-template-columns: 1fr; }
+  .settings-row { flex-direction: column; align-items: stretch; }
+  .replay-table { font-size: 0.72rem; }
+}

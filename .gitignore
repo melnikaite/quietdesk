@@ -1,0 +1,24 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Local config and secrets (config.example.yaml is committed, config.yaml is not)
+config.yaml
+.env
+
+# All runtime state lives outside the repo in ~/.quietdesk/, but guard
+# against anything accidentally created here too.
+*.session
+*.session-journal
+*.sqlite
+*.sqlite3
+*.db
+/data/
+/media/

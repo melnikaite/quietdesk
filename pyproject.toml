@@ -1,0 +1,46 @@
+[project]
+name = "quietdesk"
+version = "0.1.0"
+description = "Unified inbox and task daemon: collects Slack/Telegram/Teams/Mail, classifies locally, runs per-task Claude sessions via a web UI."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "httpx>=0.27",
+    "pyyaml>=6.0",
+    "aiosqlite>=0.20",
+    "watchfiles>=0.24",
+    "slack-sdk>=3.33",
+    "telethon>=1.36",
+    "msal>=1.31",
+    "claude-agent-sdk>=0.1",
+    "mcp>=1.28",
+    "pyobjc-framework-applicationservices>=10.0",
+    "playwright>=1.47",
+]
+
+[project.scripts]
+quietdesk = "quietdesk.main:run"
+quietdesk-mcp = "quietdesk.mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.7",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/quietdesk"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

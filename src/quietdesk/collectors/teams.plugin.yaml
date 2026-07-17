@@ -1,0 +1,22 @@
+# Reference plugin manifest for the built-in Microsoft Teams collector.
+# Matches quietdesk.models.PluginManifest exactly — see SPEC.md §12.
+#
+# No sender yet: there is no public Graph write API for the per-chat
+# `viewpoint.lastMessageReadDateTime` read cursor (it's client-set, read-only
+# over the API), so read_cursor is false and there is no TeamsSender.
+
+name: teams
+version: 0.1.0
+protocol_version: "1.0"
+reactions: any            # chatMessageReaction.reactionType supports Unicode
+                          # characters and "custom", not a fixed enum — see
+                          # learn.microsoft.com/en-us/graph/api/resources/chatmessagereaction
+fixed_reactions: []       # not applicable when reactions == any
+voice_attachments: false  # Teams attachments are hosted-content references, not inline blobs — no download step yet
+read_cursor: false        # no write API for the read cursor (see above)
+platforms:
+  - macos
+  - windows
+  - linux
+collector_module: quietdesk.collectors.teams
+collector_class: TeamsCollector
