@@ -84,6 +84,7 @@ class SlackCollector:
         media_dir: Path | None = None,
         client: WebClient | None = None,
         conn: aiosqlite.Connection | None = None,
+        identity: SourceIdentity | None = None,
     ) -> None:
         if not token:
             raise CredentialError(
@@ -122,11 +123,13 @@ class SlackCollector:
             identity=True,
             platforms=["macos", "windows", "linux"],
         )
-        # Instance-level, populated lazily on first `poll()`/lookup rather
-        # than re-fetched per message -- a fresh collector is instantiated
-        # per poll iteration (see plugins/loader.py), so this only avoids
-        # redundant API calls *within* one poll, not across polls.
-        self._identity: SourceIdentity | None = None
+        # `identity`, when passed in (main.py resolves it once and persists
+        # it to `sources.identity_json`, see `_poll_once`), skips the
+        # `auth.test` round trip entirely -- a fresh collector is
+        # instantiated every poll iteration (plugins/loader.py), so without
+        # this, `whoami()` would hit the Slack API every single poll
+        # forever instead of once per source lifetime.
+        self._identity: SourceIdentity | None = identity
         self._dm_channel_cache: dict[str, bool] = {}
         self._display_name_cache: dict[str, str] = {}
 
@@ -136,13 +139,18 @@ class SlackCollector:
         response includes `user` (the token owner's Slack username) and
         `user_id`; that's a real, stable, human-readable name already on
         the response, so no extra `users.info` round trip is needed for the
-        common case."""
+        common case. Self-caching (mirrors mail_graph/teams' `whoami()`) --
+        a second call, whether from `poll()`'s own lazy resolve or an
+        external caller, never re-hits the API once resolved."""
+        if self._identity is not None:
+            return self._identity
         resp = await asyncio.to_thread(self.client.auth_test)
-        return SourceIdentity(
+        self._identity = SourceIdentity(
             external_id=resp["user_id"],
             display_name=resp.get("user"),
             handles=[],
         )
+        return self._identity
 
     async def poll(self) -> list[IncomingMessage]:
         if self._identity is None:

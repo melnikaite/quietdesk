@@ -38,9 +38,40 @@ def test_get_sources_lists_fixture_sources(client: TestClient):
     row = next(s for s in body if s["id"] == "slack:enneo")
     assert set(row.keys()) == {
         "id", "kind", "display_name", "enabled", "status", "last_error",
-        "default_claude_mode", "default_project_id",
+        "default_claude_mode", "default_project_id", "identity",
     }
     assert row["default_claude_mode"] == "on_demand"
+    # the fixture generator never populates identity_json -- an
+    # unresolved identity cache must read back as None, not an error.
+    assert row["identity"] is None
+
+
+def test_get_sources_surfaces_a_resolved_identity(client: TestClient):
+    import json
+
+    conn = __import__("sqlite3").connect(client.db_path)
+    conn.execute(
+        "UPDATE sources SET identity_json = ? WHERE id = 'slack:enneo'",
+        (json.dumps({
+            "identity": {"external_id": "U123", "display_name": "Robin Kline", "handles": []},
+            "resolved_at": "2026-07-17T00:00:00.000000Z",
+        }),),
+    )
+    conn.commit()
+    conn.close()
+
+    row = next(s for s in client.get("/api/sources").json() if s["id"] == "slack:enneo")
+    assert row["identity"] == {"external_id": "U123", "display_name": "Robin Kline", "handles": []}
+
+
+def test_get_sources_surfaces_none_for_corrupt_identity_json(client: TestClient):
+    conn = __import__("sqlite3").connect(client.db_path)
+    conn.execute("UPDATE sources SET identity_json = ? WHERE id = 'slack:enneo'", ("not json",))
+    conn.commit()
+    conn.close()
+
+    row = next(s for s in client.get("/api/sources").json() if s["id"] == "slack:enneo")
+    assert row["identity"] is None
 
 
 def test_patch_source_updates_enabled_and_mode(client: TestClient):

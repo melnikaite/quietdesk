@@ -61,7 +61,7 @@ import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from quietdesk.agent.queue import PersistedSessionQueue
 from quietdesk.classify.classifier import classify_thread, fetch_few_shot_components
@@ -268,6 +268,22 @@ class MuteProjectRequest(BaseModel):
     unchanged) and "clear the mute" both need to be expressible and a plain
     optional nullable field can't distinguish them -- see the paired
     `POST .../unmute` for the explicit-clear action."""
+
+    @field_validator("muted_until")
+    @classmethod
+    def _must_be_a_parseable_timestamp(cls, value: str) -> str:
+        """A malformed value stored as-is would raise unhandled deep inside
+        `main._is_muted`'s `datetime.fromisoformat` -- unlike every other
+        per-source/per-task failure mode in the daemon loop, THAT exception
+        would take down the entire poll iteration (all sources, all
+        threads), not just the affected project, since it's not wrapped in
+        its own try/except. Reject it here, at the one point it's still
+        just a normal 400, rather than let it become a 3am daemon crash."""
+        try:
+            _parse_ts(value)
+        except ValueError as exc:
+            raise ValueError(f"muted_until must be a parseable ISO 8601 timestamp: {exc}") from exc
+        return value
 
 
 class UpdateSourceRequest(BaseModel):
@@ -1180,10 +1196,15 @@ def create_app(
         rows = await (
             await db.execute(
                 "SELECT id, kind, display_name, enabled, status, last_error, "
-                "default_claude_mode, default_project_id FROM sources ORDER BY id"
+                "default_claude_mode, default_project_id, identity_json FROM sources ORDER BY id"
             )
         ).fetchall()
-        return [{**dict(r), "enabled": bool(r["enabled"])} for r in rows]
+        result = []
+        for r in rows:
+            d = {**dict(r), "enabled": bool(r["enabled"])}
+            d["identity"] = _parse_identity_for_display(d.pop("identity_json"))
+            result.append(d)
+        return result
 
     @app.patch("/api/sources/{source_id}")
     async def patch_source(
@@ -1542,6 +1563,37 @@ def _parse_ts(value: str) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
 
 
+def _is_muted(muted_until: str | None, now: datetime) -> bool:
+    """Mirrors `main._is_muted` (including its corrupt-value defense in
+    depth -- `MuteProjectRequest` validates on write, this is a backstop,
+    not the primary guard) -- see `_parse_ts`'s docstring for why this
+    module doesn't import from main.py instead of duplicating the logic.
+    Used by `_task_signatures` to gate the SSE notification feed's `muted`
+    flag."""
+    if muted_until is None:
+        return False
+    try:
+        return _parse_ts(muted_until) > now
+    except ValueError:
+        return False
+
+
+def _parse_identity_for_display(raw: str) -> dict[str, Any] | None:
+    """Best-effort read of `sources.identity_json` (the envelope
+    `main._persist_identity` writes: `{"identity": {...}, "resolved_at":
+    ...}`) for the Settings "Connected as ..." line -- `None` for an
+    unresolved (`'{}'`, the column default) or corrupt cache, never an
+    error: this is purely informational and must never break
+    `GET /api/sources`. Mirrors `_parse_ts`'s reason for not importing from
+    `main.py` instead of reusing a parser there."""
+    if not raw or raw == "{}":
+        return None
+    try:
+        return json.loads(raw)["identity"]
+    except Exception:  # noqa: BLE001 - informational only, never fatal
+        return None
+
+
 async def _record_reaction_use(db: aiosqlite.Connection, emoji: str) -> None:
     """Bumps `reaction_uses.use_count` for `emoji` (migration 0009), so the
     frequent-reactions picker (SPEC.md §8) can rank by actual usage. A tiny
@@ -1816,7 +1868,7 @@ async def _task_signatures(db: aiosqlite.Connection) -> dict[str, dict[str, Any]
     result: dict[str, dict[str, Any]] = {}
     for t in tasks:
         nc = new_counts.get(t["id"], 0)
-        muted = t["muted_until"] is not None and _parse_ts(t["muted_until"]) > now
+        muted = _is_muted(t["muted_until"], now)
         result[t["id"]] = {
             "sig": (t["updated_at"], nc, t["urgency"], t["environment"], t["category"], muted),
             "notify": {

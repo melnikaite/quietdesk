@@ -133,6 +133,50 @@ async def test_no_auto_close_without_a_project_even_if_resolved(db):
     assert closed is False
 
 
+# --- _is_muted (main.py's, mirrored in web/app.py) ---------------------------
+
+
+def test_is_muted_true_for_future_timestamp():
+    from quietdesk.main import _is_muted
+
+    now = datetime.now(UTC)
+    assert _is_muted(_iso(now + timedelta(days=1)), now) is True
+
+
+def test_is_muted_false_for_none_or_past_timestamp():
+    from quietdesk.main import _is_muted
+
+    now = datetime.now(UTC)
+    assert _is_muted(None, now) is False
+    assert _is_muted(_iso(now - timedelta(days=1)), now) is False
+
+
+def test_is_muted_degrades_to_false_for_a_corrupt_value(caplog):
+    """A malformed `muted_until` (never possible via the validated
+    `POST /api/projects/{id}/mute` endpoint, but defense in depth against
+    stale/hand-edited data) must never raise -- an uncaught exception here
+    would take down the ENTIRE daemon poll iteration, not just one
+    project's tasks (see `_is_muted`'s docstring)."""
+    from quietdesk.main import _is_muted
+
+    with caplog.at_level("WARNING"):
+        assert _is_muted("not a timestamp", datetime.now(UTC)) is False
+    assert any("corrupt muted_until" in r.message for r in caplog.records)
+
+
+def test_web_app_is_muted_mirrors_main_is_muted_including_corrupt_value():
+    from quietdesk.main import _is_muted as main_is_muted
+    from quietdesk.web.app import _is_muted as web_is_muted
+
+    now = datetime.now(UTC)
+    future = _iso(now + timedelta(days=1))
+    past = _iso(now - timedelta(days=1))
+
+    for value, expected in [(future, True), (past, False), (None, False), ("garbage", False)]:
+        assert main_is_muted(value, now) is expected
+        assert web_is_muted(value, now) is expected
+
+
 async def test_requires_user_decision_overrides_resolved_by_other_even_when_muted(db):
     """The hard override (CLAUDE.md): a thread that explicitly needs the
     user's own decision must NEVER be auto-closed, no matter how resolved

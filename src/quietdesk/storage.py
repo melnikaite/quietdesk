@@ -180,3 +180,19 @@ async def upsert_contact(
         """,
         (f"contact-{uuid.uuid4().hex[:8]}", source, external_author_id, display_name),
     )
+
+
+async def invalidate_source_identity(conn: aiosqlite.Connection, source_id: str) -> None:
+    """Resets `sources.identity_json` back to `'{}'` (its column default,
+    read by `main._parse_identity_envelope` as "no cache, re-resolve") --
+    call this whenever a source's credentials change (a token/account
+    rotation almost always means a DIFFERENT `whoami()` identity). Today's
+    Settings UI has no "edit an existing source's credentials" action yet
+    (`PATCH /api/sources/{id}` only ever touches `enabled`/
+    `default_claude_mode`/`default_project_id`; `POST /api/sources` only
+    creates a new row and 409s on a duplicate id) -- this exists ready for
+    whenever a credential-rotation/reconnect flow is added, so that day-one
+    implementation doesn't also have to remember the identity-cache
+    implication. Does not commit -- callers share the caller's own
+    transaction, same convention as `upsert_contact`."""
+    await conn.execute("UPDATE sources SET identity_json = '{}' WHERE id = ?", (source_id,))

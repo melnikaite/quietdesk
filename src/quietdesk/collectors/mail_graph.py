@@ -157,6 +157,7 @@ class GraphMailCollector:
         window: timedelta = DEFAULT_WINDOW,
         media_dir: Path | None = None,
         http_client: httpx.AsyncClient | None = None,
+        identity: SourceIdentity | None = None,
     ) -> None:
         if not client_id or not tenant_id:
             raise CredentialError(
@@ -171,7 +172,12 @@ class GraphMailCollector:
         self.window = window
         self.media_dir = media_dir or (Path.home() / ".quietdesk" / "media")
         self._injected_client = http_client
-        self._identity: SourceIdentity | None = None
+        # When passed in (main.py resolves once and persists to
+        # `sources.identity_json`, see `_poll_once`), skips the `/me` round
+        # trip entirely -- a fresh collector is instantiated every poll
+        # iteration (plugins/loader.py), so without this, `whoami()`/
+        # `_get_identity` would hit Graph every single poll forever.
+        self._identity: SourceIdentity | None = identity
         self.manifest = PluginManifest(
             name="mail_graph",
             version="0.1.0",

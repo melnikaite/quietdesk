@@ -111,15 +111,22 @@ async def fetch_style_corpus(
     conn: aiosqlite.Connection, thread_id: str, limit: int = STYLE_CORPUS_LIMIT
 ) -> list[str]:
     """Pulls up to `limit` of the user's own past sent messages on this
-    thread's channel (same `threads.source`), most recent first.
+    thread's channel (same `threads.source`), most recent first, from TWO
+    sources merged by recency:
 
-    `outbox` (status='sent') is the only place a message the LOCAL USER
-    actually sent is recorded today -- messages ingested by a collector
-    poll are never authored by the local user (no `messages`/`direction`
-    column distinguishes "mine" yet; that's still pending the outbound
-    mirroring stream). Scoped to the channel rather than just this one
-    thread since a user's tone on a channel doesn't reset per-thread, and
-    a brand-new thread would otherwise always have an empty corpus.
+    - `outbox` (status='sent') -- replies actually sent through quietdesk.
+    - `messages` where `from_me = 1` -- real messages the local user sent
+      on this channel directly (Slack/Telegram/etc), collected and
+      identified via each collector's deterministic `whoami()`-based
+      authorship signal (models.py's `IncomingMessage.from_me`, SPEC.md's
+      vacation-mode section). Before that signal existed, `outbox` was the
+      only record of "mine" at all; a source/collector that doesn't
+      compute `from_me` yet just contributes nothing extra here, same as
+      before.
+
+    Scoped to the channel rather than just this one thread since a user's
+    tone on a channel doesn't reset per-thread, and a brand-new thread
+    would otherwise always have an empty corpus.
     """
     thread_row = await (
         await conn.execute("SELECT source FROM threads WHERE id = ?", (thread_id,))
@@ -129,11 +136,19 @@ async def fetch_style_corpus(
 
     rows = await (
         await conn.execute(
-            "SELECT o.text AS text FROM outbox o "
-            "JOIN threads t ON t.id = o.thread_id "
-            "WHERE t.source = ? AND o.status = 'sent' AND o.text IS NOT NULL AND o.text != '' "
-            "ORDER BY o.sent_at DESC LIMIT ?",
-            (thread_row["source"], limit),
+            """
+            SELECT text FROM (
+                SELECT o.text AS text, o.sent_at AS ts FROM outbox o
+                JOIN threads t ON t.id = o.thread_id
+                WHERE t.source = ? AND o.status = 'sent' AND o.text IS NOT NULL AND o.text != ''
+                UNION ALL
+                SELECT m.text AS text, m.ts AS ts FROM messages m
+                JOIN threads t ON t.id = m.thread_id
+                WHERE t.source = ? AND m.from_me = 1 AND m.text IS NOT NULL AND m.text != ''
+            )
+            ORDER BY ts DESC LIMIT ?
+            """,
+            (thread_row["source"], thread_row["source"], limit),
         )
     ).fetchall()
     return [r["text"] for r in rows]

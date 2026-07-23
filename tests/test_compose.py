@@ -181,6 +181,106 @@ async def test_fetch_thread_context_and_style_corpus_from_seeded_db(tmp_path):
         await conn.close()
 
 
+@pytest.mark.asyncio
+async def test_fetch_style_corpus_merges_from_me_messages_with_sent_outbox(tmp_path):
+    """SPEC.md's vacation-mode identity work added `messages.from_me` --
+    real messages the user sent directly on a channel (Slack/Telegram/etc),
+    not just replies drafted through quietdesk's own outbox. The style
+    corpus should draw on both, merged by recency, not just `outbox`."""
+    db_path = tmp_path / "compose_from_me.db"
+    conn = await connect(db_path)
+    try:
+        await conn.execute(
+            "INSERT INTO sources (id, kind, display_name, config_json, enabled) "
+            "VALUES ('slack:enneo', 'slack', 'Enneo Slack', '{}', 1)"
+        )
+        await conn.commit()
+
+        await ensure_thread(conn, "thread-1", "slack:enneo", "C1:1")
+        await ingest_message(
+            conn,
+            IncomingMessage(
+                source="slack:enneo",
+                external_id="m-mine-recent",
+                thread_key="C1:1",
+                author="eugene",
+                text="Sounds good, I'll take a look this afternoon!",
+                ts="2026-07-18T09:00:00Z",
+                from_me=True,
+            ),
+            "thread-1",
+        )
+        await ingest_message(
+            conn,
+            IncomingMessage(
+                source="slack:enneo",
+                external_id="m-not-mine",
+                thread_key="C1:1",
+                author="maria",
+                text="a message from someone else -- must never appear in the corpus",
+                ts="2026-07-18T09:05:00Z",
+                from_me=False,
+            ),
+            "thread-1",
+        )
+
+        await conn.execute(
+            "INSERT INTO tasks (id, title, urgency, importance, environment, category) "
+            "VALUES ('task-x', 'test task', 2, 2, 'unknown', 'fyi')"
+        )
+        await conn.execute(
+            "INSERT INTO outbox (id, task_id, thread_id, kind, text, status, sent_at) "
+            "VALUES ('outbox-1', 'task-x', 'thread-1', 'text', ?, 'sent', ?)",
+            ("An older reply sent through quietdesk itself", "2026-07-17T09:00:00Z"),
+        )
+        await conn.commit()
+
+        corpus = await fetch_style_corpus(conn, "thread-1")
+
+        assert corpus == [
+            "Sounds good, I'll take a look this afternoon!",
+            "An older reply sent through quietdesk itself",
+        ]
+        assert not any("someone else" in c for c in corpus)
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_fetch_style_corpus_respects_limit_across_both_sources(tmp_path):
+    db_path = tmp_path / "compose_limit.db"
+    conn = await connect(db_path)
+    try:
+        await conn.execute(
+            "INSERT INTO sources (id, kind, display_name, config_json, enabled) "
+            "VALUES ('slack:enneo', 'slack', 'Enneo Slack', '{}', 1)"
+        )
+        await conn.commit()
+        await ensure_thread(conn, "thread-1", "slack:enneo", "C1:1")
+
+        for i in range(4):
+            await ingest_message(
+                conn,
+                IncomingMessage(
+                    source="slack:enneo",
+                    external_id=f"m-mine-{i}",
+                    thread_key="C1:1",
+                    author="eugene",
+                    text=f"my message {i}",
+                    ts=f"2026-07-18T09:0{i}:00Z",
+                    from_me=True,
+                ),
+                "thread-1",
+            )
+        await conn.commit()
+
+        corpus = await fetch_style_corpus(conn, "thread-1", limit=2)
+
+        assert corpus == ["my message 3", "my message 2"]
+    finally:
+        await conn.close()
+
+
 # --- live smoke test against the real LocalAI/Gemma server -------------------
 
 

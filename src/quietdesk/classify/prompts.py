@@ -78,7 +78,15 @@ def _build_addressing_context(messages: Sequence[Any]) -> str:
     for row in list(messages)[-_AUTHORSHIP_TAIL_COUNT:]:
         author = _field(row, "author_display") or _field(row, "author", "unknown")
         ts = _field(row, "ts", "")
+        # `from_me` may arrive as a genuine Python bool (an in-memory
+        # IncomingMessage) OR as SQLite's 0/1 INTEGER (a raw row fetched
+        # from `messages` -- `1 is True` is False in Python, so comparing
+        # by identity here would silently misclassify every DB-sourced
+        # row as "unknown"). Normalize through bool() first; None (the
+        # collector-hasn't-computed-this-yet case) must stay None, not
+        # become bool(None) == False.
         from_me = _field(row, "from_me")
+        from_me = None if from_me is None else bool(from_me)
         if from_me is True:
             who = "you"
         elif from_me is False:

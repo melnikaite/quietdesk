@@ -348,3 +348,96 @@ async def test_new_reaction_on_an_old_message_still_triggers_reclassification(
     # last_message_at is unchanged (same message, same ts) -- proving the
     # fingerprint (not last_message_at) is what caught the reaction.
     assert thread_after_second["last_message_at"] == thread_after_first["last_message_at"]
+
+
+# --- vacation-mode classifier signals, against the REAL model ---------------
+#
+# `Classification.resolved_by_other`/`.requires_user_decision` are the only
+# fuzzy, natural-language judgment calls in the vacation-mode feature (every
+# other piece -- mentions_me/from_me, the mute gate, the auto-close audit
+# trail -- is deterministic and already covered against a mocked LLM in
+# tests/test_classifier.py and tests/test_vacation_mode.py). Calling
+# `classify_thread` directly (not the full poll_and_ingest_source/auto-close
+# pipeline) since `resolved_by_other` is deliberately NOT persisted to
+# `tasks` (SPEC.md: it only matters at the instant of classification, see
+# migration 0014's docstring) -- the classifier's real output is the only
+# place to observe it. These two scenarios are deliberately built to be as
+# unambiguous as real natural language gets, to keep them non-flaky against
+# the real model while still proving the addressing-context grounding
+# (mentions_me/from_me) actually reaches the prompt and shapes the real
+# judgment, not just a mocked one.
+
+RESOLVED_BY_OTHER_MESSAGES = [
+    {
+        "author": "maria",
+        "author_display": "Maria (Acme)",
+        "text": "PROD is down: invoice import failing with 500s since ~10am",
+        "ts": _ts(30),
+        "from_me": False,
+        "mentions_me": "none",
+    },
+    {
+        "author": "maria",
+        "author_display": "Maria (Acme)",
+        "text": (
+            "Never mind, found it myself -- it was a bad currency code in the "
+            "export. Fixed and deployed, all good now, closing this out."
+        ),
+        "ts": _ts(5),
+        "from_me": False,
+        "mentions_me": "none",
+    },
+]
+
+REQUIRES_USER_DECISION_MESSAGES = [
+    {
+        "author": "maria",
+        "author_display": "Maria (Acme)",
+        "text": (
+            "Eugene, I put together a fix for the prod incident but I do not want to "
+            "deploy it myself -- can you personally review and confirm you approve "
+            "shipping this to production before I go ahead?"
+        ),
+        "ts": _ts(5),
+        "from_me": False,
+        "mentions_me": "direct",
+    },
+]
+
+
+@pytest.mark.asyncio
+async def test_resolved_by_other_true_when_someone_else_clearly_resolved_it(live_llm_client):
+    from quietdesk.classify.classifier import classify_thread
+
+    classification = await classify_thread(
+        live_llm_client,
+        AppConfig(),
+        {"title": "PROD invoice import incident", "summary": None},
+        RESOLVED_BY_OTHER_MESSAGES,
+        CLIENTS_YAML,
+    )
+    print(
+        f"\nreal classification: resolved_by_other={classification.resolved_by_other!r} "
+        f"requires_user_decision={classification.requires_user_decision!r} "
+        f"category={classification.category!r}"
+    )
+    assert classification.resolved_by_other is True
+    assert classification.requires_user_decision is False
+
+
+@pytest.mark.asyncio
+async def test_requires_user_decision_true_when_personally_addressed_for_approval(live_llm_client):
+    from quietdesk.classify.classifier import classify_thread
+
+    classification = await classify_thread(
+        live_llm_client,
+        AppConfig(),
+        {"title": "PROD incident fix -- needs sign-off", "summary": None},
+        REQUIRES_USER_DECISION_MESSAGES,
+        CLIENTS_YAML,
+    )
+    print(
+        f"\nreal classification: requires_user_decision={classification.requires_user_decision!r} "
+        f"resolved_by_other={classification.resolved_by_other!r}"
+    )
+    assert classification.requires_user_decision is True

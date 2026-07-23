@@ -55,7 +55,14 @@ from quietdesk.classify.classifier import (
 from quietdesk.classify.llm_client import LLMClient, LLMError
 from quietdesk.classify.self_review import run_and_persist_self_review
 from quietdesk.config import AppConfig, load_config
-from quietdesk.models import AgentBridge, Collector, IncomingMessage, PermissionMode, PluginManifest
+from quietdesk.models import (
+    AgentBridge,
+    Collector,
+    IncomingMessage,
+    PermissionMode,
+    PluginManifest,
+    SourceIdentity,
+)
 from quietdesk.plugins.loader import build_sender_registry, discover_manifests, instantiate_collector
 from quietdesk.service import (
     auto_close_task,
@@ -86,6 +93,70 @@ def _new_id(prefix: str) -> str:
 def _parse_ts(value: str) -> datetime:
     dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
+# Per-source identity (models.SourceIdentity, via a collector's optional
+# `whoami()`) practically only changes when that source's credentials are
+# rotated to a different account -- which already invalidates the cache
+# explicitly (see web/app.py's source-update/OAuth-finalize handling). This
+# TTL is just a cheap safety net against a resolved `display_name` drifting
+# (someone renaming themselves) without ever refreshing -- not a sign
+# identity is expected to change on its own, so a long interval is correct.
+_IDENTITY_TTL = timedelta(days=7)
+
+
+def _parse_identity_envelope(raw: str) -> tuple[SourceIdentity | None, datetime | None]:
+    """Parses `sources.identity_json` (see `_persist_identity`) into
+    `(identity, resolved_at)` -- both `None` for an empty/unresolved cache
+    (`'{}'`, the column default) or a malformed one (logged, never raised:
+    a corrupt cache must never take down polling for this or any other
+    source, same as every other per-source failure mode here)."""
+    if not raw or raw == "{}":
+        return None, None
+    try:
+        envelope = json.loads(raw)
+        identity = SourceIdentity.model_validate(envelope["identity"])
+        resolved_at = _parse_ts(envelope["resolved_at"])
+    except Exception:  # noqa: BLE001 - a corrupt cache is treated as absent, not fatal
+        logger.warning("corrupt sources.identity_json, will re-resolve", exc_info=True)
+        return None, None
+    return identity, resolved_at
+
+
+async def _persist_identity(
+    conn: aiosqlite.Connection,
+    source_id: str,
+    identity: SourceIdentity,
+    previous: SourceIdentity | None,
+) -> None:
+    """Writes a freshly-`whoami()`'d identity into `sources.identity_json`
+    (envelope: `{"identity": ..., "resolved_at": ...}`, read back by
+    `_parse_identity_envelope`) so the next poll's collector is constructed
+    with it pre-seeded instead of re-resolving from the source's API. If
+    `previous` is a DIFFERENT identity (not just a TTL-expired copy of the
+    same one), that's very likely this source's credentials having been
+    rotated to a different account -- surfaced loudly in the log (CLAUDE.md:
+    nothing should change silently) rather than swapped in without a trace;
+    still updates the cache either way, since a permanently-stale identity
+    would be worse than a surfaced-but-applied change."""
+    if previous is not None and previous.external_id != identity.external_id:
+        logger.warning(
+            "source %s: whoami() identity changed (was %r/%r, now %r/%r) -- "
+            "if these credentials were rotated to a different account, "
+            "mentions_me/from_me on messages collected under the old "
+            "identity remain as computed at the time",
+            source_id,
+            previous.external_id,
+            previous.display_name,
+            identity.external_id,
+            identity.display_name,
+        )
+    envelope = {"identity": identity.model_dump(), "resolved_at": _now()}
+    await conn.execute(
+        "UPDATE sources SET identity_json = ? WHERE id = ?",
+        (json.dumps(envelope), source_id),
+    )
+    await conn.commit()
 
 
 def _load_clients_yaml(config: AppConfig) -> str:
@@ -351,11 +422,36 @@ async def _reclassify_task(conn: aiosqlite.Connection, task_id: str, classificat
     return after_urgency == 3 and before_urgency != 3
 
 
+def _is_muted(muted_until: str | None, now: datetime) -> bool:
+    """Whether a `projects.muted_until` value is currently in effect (vacation
+    mode, SPEC.md) -- `None` (never muted, or already-cleared) is never
+    muted; a past timestamp (an expired mute) is never muted either. The
+    one-line predicate both `main._project_muted` (gates conservative
+    auto-close) and `web.app._task_signatures` (gates the SSE
+    notification feed) need -- mirrored in both modules rather than shared
+    via import, same as `_parse_ts`: the web layer must not depend on the
+    daemon entry point.
+
+    `web.app.MuteProjectRequest` validates `muted_until` before it's ever
+    written, so a malformed value shouldn't reach here in practice -- this
+    is defense in depth, not the primary guard: unlike every other
+    per-source/per-task failure in the daemon loop, an uncaught
+    `ValueError` here (inside `_classify_and_link_task`) would take down
+    the ENTIRE poll iteration, not just the one affected project, so a
+    corrupt value must degrade to "not muted" rather than propagate."""
+    if muted_until is None:
+        return False
+    try:
+        return _parse_ts(muted_until) > now
+    except ValueError:
+        logger.warning("corrupt muted_until value %r, treating as not muted", muted_until)
+        return False
+
+
 async def _project_muted(conn: aiosqlite.Connection, task_id: str) -> bool:
-    """Whether the task's assigned project (if any) is currently muted
-    (vacation mode, SPEC.md) -- `muted_until` strictly in the future. A task
-    with no project, or whose project has never been muted / whose mute has
-    already expired, is never considered muted."""
+    """Whether the task's assigned project (if any) is currently muted. A
+    task with no project, or whose project has never been muted / whose
+    mute has already expired, is never considered muted."""
     row = await (
         await conn.execute(
             "SELECT p.muted_until FROM tasks t LEFT JOIN projects p ON p.id = t.project_id "
@@ -363,9 +459,9 @@ async def _project_muted(conn: aiosqlite.Connection, task_id: str) -> bool:
             (task_id,),
         )
     ).fetchone()
-    if row is None or row["muted_until"] is None:
+    if row is None:
         return False
-    return _parse_ts(row["muted_until"]) > datetime.now(UTC)
+    return _is_muted(row["muted_until"], datetime.now(UTC))
 
 
 async def _maybe_auto_close_task(conn: aiosqlite.Connection, task_id: str, classification: Any) -> bool:
@@ -551,8 +647,22 @@ async def _poll_once(
             )
             continue
 
+        cached_identity, resolved_at = (
+            _parse_identity_envelope(source_row["identity_json"]) if manifest.identity else (None, None)
+        )
+        identity_is_fresh = (
+            cached_identity is not None
+            and resolved_at is not None
+            and (datetime.now(UTC) - resolved_at) <= _IDENTITY_TTL
+        )
+
         try:
-            collector = instantiate_collector(manifest, dict(source_row), conn=conn)
+            collector = instantiate_collector(
+                manifest,
+                dict(source_row),
+                conn=conn,
+                identity=cached_identity if identity_is_fresh else None,
+            )
         except Exception as exc:  # noqa: BLE001 - one bad source must never take down the loop
             logger.error("failed to instantiate collector for source %s: %s", source_row["id"], exc)
             await conn.execute(
@@ -561,6 +671,23 @@ async def _poll_once(
             )
             await conn.commit()
             continue
+
+        # Resolve+persist identity once per source lifetime (or once every
+        # `_IDENTITY_TTL`), rather than letting the freshly-instantiated
+        # collector re-resolve it via a live API call every single poll --
+        # `sources.identity_json` is exactly the persistent cache this is
+        # for (see `_parse_identity_envelope`/`_persist_identity`). A
+        # `whoami()` failure here is non-fatal: this poll's mention/
+        # authorship signals just stay ungrounded (None), same as any
+        # collector that doesn't support `identity` at all -- it must never
+        # take down polling for this or any other source.
+        if manifest.identity and not identity_is_fresh and hasattr(collector, "whoami"):
+            try:
+                resolved_identity = await collector.whoami()
+            except Exception as exc:  # noqa: BLE001 - see docstring above
+                logger.warning("source %s: whoami() failed this poll: %s", source_row["id"], exc)
+            else:
+                await _persist_identity(conn, source_row["id"], resolved_identity, previous=cached_identity)
 
         try:
             await poll_and_ingest_source(

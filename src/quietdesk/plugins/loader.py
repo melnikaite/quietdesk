@@ -39,7 +39,7 @@ import yaml
 import aiosqlite
 
 from quietdesk.config import AppConfig
-from quietdesk.models import Collector, PluginManifest, Sender
+from quietdesk.models import Collector, PluginManifest, Sender, SourceIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +143,11 @@ def load_collector_class(module_path: str, class_name: str) -> type:
 
 
 def instantiate_collector(
-    manifest: PluginManifest, source_row: dict, *, conn: aiosqlite.Connection | None = None
+    manifest: PluginManifest,
+    source_row: dict,
+    *,
+    conn: aiosqlite.Connection | None = None,
+    identity: SourceIdentity | None = None,
 ) -> Collector:
     """Build a live `Collector` for one `sources` table row.
 
@@ -160,6 +164,13 @@ def instantiate_collector(
     live connection, so there's no key-collision risk). Slack/Telegram use
     this for a persistent mention-resolution cache backed by the `contacts`
     table; a collector with no `conn` parameter is entirely unaffected.
+
+    `identity`: same mechanism, for a pre-resolved `SourceIdentity` (see
+    `main._poll_once`, which resolves `whoami()` once per source and
+    persists it to `sources.identity_json` rather than letting each
+    freshly-instantiated collector re-resolve it every poll). A collector
+    with no `identity` parameter (or one whose manifest has no `identity`
+    capability at all) is entirely unaffected.
     """
     if not manifest.collector_module or not manifest.collector_class:
         raise PluginLoadError(
@@ -181,8 +192,11 @@ def instantiate_collector(
             f"got {type(raw_config).__name__}"
         )
 
-    if conn is not None and "conn" in inspect.signature(cls.__init__).parameters:
+    init_params = inspect.signature(cls.__init__).parameters
+    if conn is not None and "conn" in init_params:
         raw_config = {**raw_config, "conn": conn}
+    if identity is not None and "identity" in init_params:
+        raw_config = {**raw_config, "identity": identity}
 
     try:
         return cls(**raw_config)

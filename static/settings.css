@@ -60,6 +60,7 @@
 .settings-row-main { min-width: 0; }
 .settings-row-title { font-weight: 600; display: flex; align-items: center; gap: 0.5rem; }
 .settings-row-sub { font-size: 0.8rem; color: var(--fg-muted); }
+.settings-row-identity-unresolved { font-style: italic; opacity: 0.75; }
 .settings-row-controls { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .settings-row-controls select {
   padding: 0.3rem 0.5rem;

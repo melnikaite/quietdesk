@@ -82,6 +82,18 @@ def test_unmute_project_clears_it_early(client: TestClient):
     assert projects[0]["muted_until"] is None
 
 
+def test_mute_project_rejects_unparseable_muted_until(client: TestClient):
+    """A malformed value stored as-is would raise unhandled deep inside
+    `main._is_muted` (during the daemon's poll loop), taking down the
+    ENTIRE poll iteration rather than just this project -- must be
+    rejected here, at the API boundary, as a normal 400."""
+    resp = client.post("/api/projects/proj-1/mute", json={"muted_until": "not a date"})
+    assert resp.status_code == 422  # FastAPI's Pydantic-validation-error status
+
+    projects = client.get("/api/projects").json()
+    assert projects[0]["muted_until"] is None  # rejected, never written
+
+
 def test_mute_unknown_project_404s(client: TestClient):
     resp = client.post("/api/projects/nope/mute", json={"muted_until": _iso(datetime.now(UTC))})
     assert resp.status_code == 404

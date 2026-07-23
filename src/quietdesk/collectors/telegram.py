@@ -104,6 +104,7 @@ class TelegramCollector:
         media_dir: Path | None = None,
         client: TelegramClient | None = None,
         conn: aiosqlite.Connection | None = None,
+        identity: SourceIdentity | None = None,
     ) -> None:
         if not api_id or not api_hash:
             raise CredentialError(
@@ -140,25 +141,32 @@ class TelegramCollector:
             identity=True,
             platforms=["macos", "windows", "linux"],
         )
-        # Instance-level, populated lazily -- see SlackCollector's identical
-        # comment: a fresh collector is instantiated per poll iteration, so
-        # this only avoids redundant calls *within* one poll.
-        self._identity: SourceIdentity | None = None
+        # `identity`, when passed in (main.py resolves once and persists to
+        # `sources.identity_json`, see `_poll_once`), skips `get_me()`
+        # entirely -- see SlackCollector.__init__'s identical comment: a
+        # fresh collector is instantiated every poll iteration, so without
+        # this, `whoami()` would hit the Telegram API every single poll.
+        self._identity: SourceIdentity | None = identity
         self._display_name_cache: dict[str, str] = {}
 
     async def whoami(self) -> SourceIdentity:
-        """The userbot account's own identity via Telethon's `get_me()`."""
+        """The userbot account's own identity via Telethon's `get_me()`.
+        Self-caching (mirrors mail_graph/teams) -- a second call never
+        re-hits the API once resolved."""
+        if self._identity is not None:
+            return self._identity
         await self._ensure_connected()
         me = await self.client.get_me()
         display_name = " ".join(
             part for part in (getattr(me, "first_name", None), getattr(me, "last_name", None)) if part
         ) or None
         username = getattr(me, "username", None)
-        return SourceIdentity(
+        self._identity = SourceIdentity(
             external_id=str(me.id),
             display_name=display_name,
             handles=[f"@{username}"] if username else [],
         )
+        return self._identity
 
     async def poll(self) -> list[IncomingMessage]:
         await self._ensure_connected()

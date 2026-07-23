@@ -88,6 +88,21 @@ Notes:
 - **Voice attachments**: any collector that sees a voice/audio attachment
   downloads it to `~/.quietdesk/media/` and registers it; transcription
   happens centrally (§9), not per-collector.
+- **Per-source identity** (`manifest.identity`, an optional capability like
+  `read_cursor`): Slack/Telegram/Graph mail/Teams implement `whoami()`
+  (`auth.test`/`get_me()`/`/me`) so each message can carry two
+  deterministic, collector-computed signals — `mentions_me`
+  (`direct`/`cc`/`none`) and `from_me` — never inferred by the LLM from raw
+  mention syntax (see §7.3's addressing context). `main._poll_once` resolves
+  `whoami()` once per source and persists the result to
+  `sources.identity_json` (a 7-day safety-net TTL against display-name
+  drift, not a sign identity is expected to change on its own) rather than
+  re-resolving it on every ~60s poll iteration; `storage.invalidate_source_identity`
+  clears the cache for whenever a credential-rotation flow invalidates it.
+  The resolved identity surfaces in Settings as "Connected as `<name>`" —
+  the only way a user can actually confirm `whoami()` resolved to the right
+  account, since a wrong identity silently breaks mention detection with no
+  other visible symptom.
 - **Fallback ladder** when there's no usable API (or as a resilience layer):
   1. Official API (default).
   2. macOS Accessibility API (`AXUIElement`) — reads the app's text tree

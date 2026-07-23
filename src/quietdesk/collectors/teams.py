@@ -117,6 +117,7 @@ class TeamsCollector:
         window: timedelta = DEFAULT_WINDOW,
         channel_message_page_limit: int = DEFAULT_CHANNEL_MESSAGE_PAGE_LIMIT,
         http_client: httpx.AsyncClient | None = None,
+        identity: SourceIdentity | None = None,
     ) -> None:
         if not client_id or not tenant_id:
             raise CredentialError(
@@ -132,7 +133,8 @@ class TeamsCollector:
         self.window = window
         self.channel_message_page_limit = channel_message_page_limit
         self._injected_client = http_client
-        self._identity: SourceIdentity | None = None
+        # See mail_graph.GraphMailCollector.__init__'s identical comment.
+        self._identity: SourceIdentity | None = identity
         self.manifest = PluginManifest(
             name="teams",
             version="0.1.0",

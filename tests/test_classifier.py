@@ -242,6 +242,49 @@ def test_build_addressing_context_lists_direct_mentions_and_recent_authorship():
     assert "Alice (someone else, not you)" in block
 
 
+@pytest.mark.asyncio
+async def test_build_addressing_context_normalizes_sqlite_integer_from_me(db):
+    """Regression test: `messages.from_me` is a SQLite INTEGER column (0/1),
+    not a Python bool -- a real `aiosqlite.Row` fetched from the DB (as
+    `_classify_and_link_task` does) returns `1`/`0`, and `1 is True` is
+    `False` in Python. Comparing by identity instead of normalizing through
+    `bool()` first would silently render every DB-sourced message's
+    authorship as "unknown", defeating the whole addressing-context signal
+    in production even though a plain-dict unit test with real booleans
+    would never catch it."""
+    from datetime import UTC, datetime
+
+    from quietdesk.classify.prompts import _build_addressing_context
+    from quietdesk.models import IncomingMessage, MentionKind
+    from quietdesk.storage import ensure_thread, ingest_message
+
+    thread_id = "addr-ctx-thread"
+    await ensure_thread(db, thread_id, "slack:enneo", "th-1")
+    await ingest_message(
+        db,
+        IncomingMessage(
+            source="slack:enneo",
+            external_id="ext-1",
+            thread_key="th-1",
+            author="eugene",
+            author_display="Eugene",
+            text="sure",
+            ts=datetime.now(UTC),
+            from_me=True,
+            mentions_me=MentionKind.none,
+        ),
+        thread_id,
+    )
+    await db.commit()
+
+    rows = await (await db.execute("SELECT * FROM messages WHERE thread_id = ?", (thread_id,))).fetchall()
+
+    assert rows[0]["from_me"] == 1  # confirms the fixture actually exercises the int-not-bool shape
+    block = _build_addressing_context(rows)
+    assert "Eugene (you)" in block
+    assert "unknown -- authorship" not in block
+
+
 def test_build_addressing_context_stays_neutral_when_signals_unknown():
     from quietdesk.classify.prompts import _build_addressing_context
 

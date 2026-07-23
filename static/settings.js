@@ -122,6 +122,21 @@ function renderSources(sources) {
     kind.className = "settings-row-sub";
     kind.textContent = src.kind;
     main.appendChild(kind);
+
+    // Identity (SPEC.md's vacation-mode section): the only way a user can
+    // actually SEE that whoami() resolved, and resolved to the right
+    // account -- a wrong/missing identity silently breaks mention
+    // detection with no other visible symptom.
+    const identity = document.createElement("div");
+    identity.className = "settings-row-sub settings-row-identity";
+    if (src.identity) {
+      const label = src.identity.display_name || src.identity.external_id;
+      identity.textContent = `Connected as ${label}`;
+    } else {
+      identity.textContent = "Identity not resolved yet";
+      identity.classList.add("settings-row-identity-unresolved");
+    }
+    main.appendChild(identity);
     row.appendChild(main);
 
     const controls = document.createElement("div");
