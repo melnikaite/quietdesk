@@ -58,6 +58,7 @@ from quietdesk.config import AppConfig, load_config
 from quietdesk.models import AgentBridge, Collector, IncomingMessage, PermissionMode, PluginManifest
 from quietdesk.plugins.loader import build_sender_registry, discover_manifests, instantiate_collector
 from quietdesk.service import (
+    auto_close_task,
     get_setting,
     resolve_default_claude_mode,
     set_setting,
@@ -274,6 +275,13 @@ async def _classify_and_link_task(
         task_id = task_link["task_id"]
         urgency_raised_to_max = await _reclassify_task(conn, task_id, classification)
 
+    if await _maybe_auto_close_task(conn, task_id, classification):
+        # The task is done -- no batch update to push, and nothing further
+        # for this thread this poll (CLAUDE.md: an auto-close must be
+        # visible/reversible, never silent, but it also isn't a reason to
+        # bother a just-closed task's Claude session with a batch turn).
+        return
+
     if agent_bridge is not None and queue is not None:
         await _maybe_push_batch_update(
             conn, config, task_id, thread_id, agent_bridge, queue, urgency_raised_to_max
@@ -296,8 +304,8 @@ async def _create_task_for_thread(
     )
     await conn.execute(
         "INSERT INTO tasks (id, title, title_source, urgency, importance, environment, category, "
-        "clients_affected_json, priority_source, priority_score, claude_mode) "
-        "VALUES (?, ?, 'auto', ?, ?, ?, ?, ?, 'auto', ?, ?)",
+        "clients_affected_json, priority_source, priority_score, claude_mode, requires_user_decision) "
+        "VALUES (?, ?, 'auto', ?, ?, ?, ?, ?, 'auto', ?, ?, ?)",
         (
             task_id,
             classification.title,
@@ -308,6 +316,7 @@ async def _create_task_for_thread(
             json.dumps(classification.clients_affected),
             priority_score,
             claude_mode,
+            int(classification.requires_user_decision),
         ),
     )
     await conn.execute(
@@ -325,15 +334,69 @@ async def _reclassify_task(conn: aiosqlite.Connection, task_id: str, classificat
     existing = await (await conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,))).fetchone()
     before_urgency = existing["urgency"]
     updates = apply_classification(existing, classification)
-    if updates:
-        set_clause = ", ".join(f"{col} = ?" for col in updates)
-        await conn.execute(
-            f"UPDATE tasks SET {set_clause}, updated_at = ? WHERE id = ?",
-            (*updates.values(), _now(), task_id),
-        )
-        await conn.commit()
+    # requires_user_decision is refreshed from every classification
+    # regardless of priority_source stickiness -- CLAUDE.md/SPEC.md's
+    # vacation-mode notification gating needs the LATEST "does this need
+    # you personally" signal, not one frozen the moment a human manually
+    # set the priority (unrelated concerns: priority stickiness is about
+    # urgency/importance/environment/category ranking, not this).
+    updates["requires_user_decision"] = int(classification.requires_user_decision)
+    set_clause = ", ".join(f"{col} = ?" for col in updates)
+    await conn.execute(
+        f"UPDATE tasks SET {set_clause}, updated_at = ? WHERE id = ?",
+        (*updates.values(), _now(), task_id),
+    )
+    await conn.commit()
     after_urgency = updates.get("urgency", before_urgency)
     return after_urgency == 3 and before_urgency != 3
+
+
+async def _project_muted(conn: aiosqlite.Connection, task_id: str) -> bool:
+    """Whether the task's assigned project (if any) is currently muted
+    (vacation mode, SPEC.md) -- `muted_until` strictly in the future. A task
+    with no project, or whose project has never been muted / whose mute has
+    already expired, is never considered muted."""
+    row = await (
+        await conn.execute(
+            "SELECT p.muted_until FROM tasks t LEFT JOIN projects p ON p.id = t.project_id "
+            "WHERE t.id = ?",
+            (task_id,),
+        )
+    ).fetchone()
+    if row is None or row["muted_until"] is None:
+        return False
+    return _parse_ts(row["muted_until"]) > datetime.now(UTC)
+
+
+async def _maybe_auto_close_task(conn: aiosqlite.Connection, task_id: str, classification: Any) -> bool:
+    """Vacation-mode conservative auto-close (CLAUDE.md): a task is
+    auto-closed only when ALL of these hold --
+
+    - `classification.resolved_by_other` is True (someone other than the
+      local user appears to have handled/resolved the thread),
+    - `classification.requires_user_decision` is False -- a HARD override:
+      a thread that explicitly needs the local user's own decision is
+      NEVER auto-closed, no matter how "resolved" it otherwise looks,
+    - the task's assigned project is currently muted (`_project_muted`) --
+      auto-close is scoped to vacation mode ONLY, never a general
+      "the classifier thinks this is done" feature; a task with no project,
+      or an unmuted one, is never auto-closed by this path.
+
+    Returns whether the task was actually auto-closed (the caller uses this
+    to skip the batch-update push -- nothing left to push to a task that
+    was just marked done)."""
+    if not classification.resolved_by_other or classification.requires_user_decision:
+        return False
+    if not await _project_muted(conn, task_id):
+        return False
+
+    reason = (
+        f"resolved by someone else while you were away "
+        f"(category: {classification.category.value})"
+    )
+    await auto_close_task(conn, task_id, reason)
+    logger.info("auto-closed task=%s (vacation mode): %s", task_id, reason)
+    return True
 
 
 async def _resolve_session_cwd(conn: aiosqlite.Connection, config: AppConfig, task_id: str) -> str:
@@ -489,7 +552,7 @@ async def _poll_once(
             continue
 
         try:
-            collector = instantiate_collector(manifest, dict(source_row))
+            collector = instantiate_collector(manifest, dict(source_row), conn=conn)
         except Exception as exc:  # noqa: BLE001 - one bad source must never take down the loop
             logger.error("failed to instantiate collector for source %s: %s", source_row["id"], exc)
             await conn.execute(

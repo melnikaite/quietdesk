@@ -14,6 +14,7 @@ reactions: any            # chatMessageReaction.reactionType supports Unicode
 fixed_reactions: []       # not applicable when reactions == any
 voice_attachments: false  # Teams attachments are hosted-content references, not inline blobs — no download step yet
 read_cursor: false        # no write API for the read cursor (see above)
+identity: true            # GET /me resolves the local user's id (see whoami())
 platforms:
   - macos
   - windows

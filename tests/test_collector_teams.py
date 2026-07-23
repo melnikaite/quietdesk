@@ -4,12 +4,22 @@ or required)."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import httpx
 import pytest
 
 from quietdesk.collectors import mail_graph, teams
 from quietdesk.collectors.base import CredentialError
 from quietdesk.collectors.teams import TeamsCollector
+from quietdesk.models import MentionKind
+
+ME_RESPONSE = {
+    "id": "user-1",
+    "displayName": "Robin Kline",
+    "mail": "robin@example.com",
+    "userPrincipalName": "robin@example.com",
+}
 
 
 @pytest.mark.asyncio
@@ -18,13 +28,18 @@ async def test_missing_client_id_raises_credential_error():
         TeamsCollector(client_id="", tenant_id="t", token_cache_path="/tmp/x.json")
 
 
-def _empty(path_suffix_map: dict[str, dict]):
+def _empty(path_suffix_map: dict[str, dict], me_response=None):
     """Build a MockTransport handler that returns each configured JSON body
-    for an exact path match, and an empty `{"value": []}` page for anything
-    else reachable during a poll (teams/channels/chats not explicitly wired)."""
+    for an exact path match, `/v1.0/me` a configurable identity response
+    (defaulting to `ME_RESPONSE`), and an empty `{"value": []}` page for
+    anything else reachable during a poll (teams/channels/chats not
+    explicitly wired)."""
+    me_response = me_response if me_response is not None else ME_RESPONSE
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if path == "/v1.0/me":
+            return httpx.Response(200, json=me_response)
         if path in path_suffix_map:
             body = path_suffix_map[path]
             if isinstance(body, list):
@@ -100,6 +115,10 @@ async def test_poll_maps_chat_message(monkeypatch, tmp_path):
     assert msg.reactions[0].emoji == "like"
     assert sorted(msg.reactions[0].authors) == ["user-2", "user-3"]
     assert msg.reactions[0].count == 2
+    # any message in a chat you're a participant of is addressed to you
+    assert msg.mentions_me == MentionKind.direct
+    # author "user-1" matches ME_RESPONSE's id
+    assert msg.from_me is True
 
 
 @pytest.mark.asyncio
@@ -181,6 +200,8 @@ async def test_poll_sends_bearer_auth_header(monkeypatch, tmp_path):
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen_auth_headers.append(request.headers.get("authorization"))
+        if request.url.path == "/v1.0/me":
+            return httpx.Response(200, json=ME_RESPONSE)
         return httpx.Response(200, json={"value": []})
 
     transport = httpx.MockTransport(handler)
@@ -224,6 +245,8 @@ async def test_poll_follows_odata_next_link_for_chats(monkeypatch, tmp_path):
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if path == "/v1.0/me":
+            return httpx.Response(200, json=ME_RESPONSE)
         if path == "/v1.0/me/chats":
             calls["chats"] += 1
             return httpx.Response(200, json=chats_page1 if calls["chats"] == 1 else chats_page2)
@@ -275,3 +298,186 @@ def test_acquire_token_silent_is_reused_from_mail_graph():
     """TeamsCollector must not duplicate MSAL token-cache handling —
     it imports the same helper mail_graph.py defines."""
     assert teams.acquire_token_silent is mail_graph.acquire_token_silent
+
+
+def _recent_iso(minutes_ago: int = 0) -> str:
+    return (datetime.now(UTC) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _channel_message(
+    msg_id: str,
+    *,
+    author_id: str = "user-2",
+    author_display: str = "Jane Smith",
+    mentions: list | None = None,
+) -> dict:
+    return {
+        "id": msg_id,
+        "replyToId": None,
+        "chatId": None,
+        "channelIdentity": {"teamId": "team-1", "channelId": "19:chan1@thread.tacv2"},
+        "createdDateTime": _recent_iso(),
+        "lastEditedDateTime": None,
+        "webUrl": f"https://teams.microsoft.com/l/message/{msg_id}",
+        "from": {
+            "application": None,
+            "device": None,
+            "user": {"id": author_id, "displayName": author_display},
+        },
+        "body": {"contentType": "text", "content": "hello"},
+        "attachments": [],
+        "reactions": [],
+        "mentions": mentions or [],
+    }
+
+
+def _channel_transport(message: dict) -> httpx.MockTransport:
+    teams_page = {"value": [{"id": "team-1", "displayName": "Contoso Team"}]}
+    channels_page = {"value": [{"id": "19:chan1@thread.tacv2", "displayName": "General"}]}
+    messages_page = {"value": [message]}
+    return _empty(
+        {
+            "/v1.0/me/joinedTeams": teams_page,
+            "/v1.0/teams/team-1/channels": channels_page,
+            "/v1.0/teams/team-1/channels/19:chan1@thread.tacv2/messages": messages_page,
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_whoami_calls_me_and_caches(monkeypatch, tmp_path):
+    monkeypatch.setattr(teams, "acquire_token_silent", lambda *a, **k: "tok-123")
+
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1.0/me"
+        calls["n"] += 1
+        return httpx.Response(200, json=ME_RESPONSE)
+
+    transport = httpx.MockTransport(handler)
+    http_client = httpx.AsyncClient(transport=transport, base_url=teams.GRAPH_BASE)
+
+    collector = TeamsCollector(
+        client_id="cid", tenant_id="tid", token_cache_path=tmp_path / "cache.json", http_client=http_client
+    )
+
+    identity = await collector.whoami()
+    identity_again = await collector.whoami()
+    await http_client.aclose()
+
+    assert identity.external_id == "user-1"
+    assert identity.display_name == "Robin Kline"
+    assert identity_again is identity
+    assert calls["n"] == 1  # cached, not re-fetched
+
+
+@pytest.mark.asyncio
+async def test_channel_mentions_me_direct_for_personal_mention(monkeypatch, tmp_path):
+    monkeypatch.setattr(teams, "acquire_token_silent", lambda *a, **k: "tok-123")
+
+    message = _channel_message(
+        "m1",
+        mentions=[
+            {
+                "id": 0,
+                "mentionText": "Robin Kline",
+                "mentioned": {"user": {"id": "user-1", "displayName": "Robin Kline"}},
+            }
+        ],
+    )
+    transport = _channel_transport(message)
+    http_client = httpx.AsyncClient(transport=transport, base_url=teams.GRAPH_BASE)
+
+    collector = TeamsCollector(
+        client_id="cid", tenant_id="tid", token_cache_path=tmp_path / "cache.json", http_client=http_client
+    )
+    messages = await collector.poll()
+    await http_client.aclose()
+
+    assert len(messages) == 1
+    assert messages[0].mentions_me == MentionKind.direct
+
+
+@pytest.mark.asyncio
+async def test_channel_mentions_me_none_for_channel_wide_mention(monkeypatch, tmp_path):
+    """An "@team"/"@channel"/everyone-style mention carries a `conversation`
+    identity, not a `user` -- must NOT count as personal direct addressing
+    (see chatMessageMentionedIdentitySet docs)."""
+    monkeypatch.setattr(teams, "acquire_token_silent", lambda *a, **k: "tok-123")
+
+    message = _channel_message(
+        "m1",
+        mentions=[
+            {
+                "id": 0,
+                "mentionText": "General",
+                "mentioned": {
+                    "conversation": {"id": "19:chan1@thread.tacv2", "displayName": "General"},
+                },
+            }
+        ],
+    )
+    transport = _channel_transport(message)
+    http_client = httpx.AsyncClient(transport=transport, base_url=teams.GRAPH_BASE)
+
+    collector = TeamsCollector(
+        client_id="cid", tenant_id="tid", token_cache_path=tmp_path / "cache.json", http_client=http_client
+    )
+    messages = await collector.poll()
+    await http_client.aclose()
+
+    assert len(messages) == 1
+    assert messages[0].mentions_me == MentionKind.none
+
+
+@pytest.mark.asyncio
+async def test_channel_mentions_me_none_when_no_mentions_at_all(monkeypatch, tmp_path):
+    monkeypatch.setattr(teams, "acquire_token_silent", lambda *a, **k: "tok-123")
+
+    message = _channel_message("m1", mentions=[])
+    transport = _channel_transport(message)
+    http_client = httpx.AsyncClient(transport=transport, base_url=teams.GRAPH_BASE)
+
+    collector = TeamsCollector(
+        client_id="cid", tenant_id="tid", token_cache_path=tmp_path / "cache.json", http_client=http_client
+    )
+    messages = await collector.poll()
+    await http_client.aclose()
+
+    assert len(messages) == 1
+    assert messages[0].mentions_me == MentionKind.none
+
+
+@pytest.mark.asyncio
+async def test_channel_from_me_true_when_author_matches_identity(monkeypatch, tmp_path):
+    monkeypatch.setattr(teams, "acquire_token_silent", lambda *a, **k: "tok-123")
+
+    message = _channel_message("m1", author_id="user-1", author_display="Robin Kline")
+    transport = _channel_transport(message)
+    http_client = httpx.AsyncClient(transport=transport, base_url=teams.GRAPH_BASE)
+
+    collector = TeamsCollector(
+        client_id="cid", tenant_id="tid", token_cache_path=tmp_path / "cache.json", http_client=http_client
+    )
+    messages = await collector.poll()
+    await http_client.aclose()
+
+    assert messages[0].from_me is True
+
+
+@pytest.mark.asyncio
+async def test_channel_from_me_false_when_author_does_not_match(monkeypatch, tmp_path):
+    monkeypatch.setattr(teams, "acquire_token_silent", lambda *a, **k: "tok-123")
+
+    message = _channel_message("m1", author_id="user-2", author_display="Jane Smith")
+    transport = _channel_transport(message)
+    http_client = httpx.AsyncClient(transport=transport, base_url=teams.GRAPH_BASE)
+
+    collector = TeamsCollector(
+        client_id="cid", tenant_id="tid", token_cache_path=tmp_path / "cache.json", http_client=http_client
+    )
+    messages = await collector.poll()
+    await http_client.aclose()
+
+    assert messages[0].from_me is False

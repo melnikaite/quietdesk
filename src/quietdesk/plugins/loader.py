@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import inspect
 import json
 import logging
 import sys
@@ -141,7 +142,9 @@ def load_collector_class(module_path: str, class_name: str) -> type:
         ) from exc
 
 
-def instantiate_collector(manifest: PluginManifest, source_row: dict) -> Collector:
+def instantiate_collector(
+    manifest: PluginManifest, source_row: dict, *, conn: aiosqlite.Connection | None = None
+) -> Collector:
     """Build a live `Collector` for one `sources` table row.
 
     `source_row` needs `id`, `kind`, and `config_json` (a JSON object whose
@@ -150,6 +153,13 @@ def instantiate_collector(manifest: PluginManifest, source_row: dict) -> Collect
     the manifest/loading itself; a collector constructor that raises its own
     `CredentialError` (missing secret) is left to propagate as-is, since
     that's already a clear, specific, actionable error on its own.
+
+    `conn`: an optional live DB connection, passed through as a `conn=`
+    constructor kwarg ONLY when the collector's `__init__` actually declares
+    one (checked via `inspect.signature` — `config_json` can never carry a
+    live connection, so there's no key-collision risk). Slack/Telegram use
+    this for a persistent mention-resolution cache backed by the `contacts`
+    table; a collector with no `conn` parameter is entirely unaffected.
     """
     if not manifest.collector_module or not manifest.collector_class:
         raise PluginLoadError(
@@ -170,6 +180,9 @@ def instantiate_collector(manifest: PluginManifest, source_row: dict) -> Collect
             f"source {source_row.get('id')!r}: config_json must decode to a JSON object, "
             f"got {type(raw_config).__name__}"
         )
+
+    if conn is not None and "conn" in inspect.signature(cls.__init__).parameters:
+        raw_config = {**raw_config, "conn": conn}
 
     try:
         return cls(**raw_config)

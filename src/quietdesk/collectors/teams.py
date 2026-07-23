@@ -65,8 +65,16 @@ from pathlib import Path
 import httpx
 
 from quietdesk.collectors.base import CredentialError
-from quietdesk.collectors.mail_graph import acquire_token_silent
-from quietdesk.models import Attachment, IncomingMessage, PluginManifest, ReactionSummary, ReactionSupport
+from quietdesk.collectors.mail_graph import acquire_token_silent, fetch_me_identity
+from quietdesk.models import (
+    Attachment,
+    IncomingMessage,
+    MentionKind,
+    PluginManifest,
+    ReactionSummary,
+    ReactionSupport,
+    SourceIdentity,
+)
 
 PROTOCOL_VERSION = "1.0"
 DEFAULT_WINDOW = timedelta(hours=48)
@@ -124,6 +132,7 @@ class TeamsCollector:
         self.window = window
         self.channel_message_page_limit = channel_message_page_limit
         self._injected_client = http_client
+        self._identity: SourceIdentity | None = None
         self.manifest = PluginManifest(
             name="teams",
             version="0.1.0",
@@ -132,11 +141,34 @@ class TeamsCollector:
             fixed_reactions=[],
             voice_attachments=False,
             read_cursor=False,
+            identity=True,
             platforms=["macos", "windows", "linux"],
         )
 
     def _client(self) -> httpx.AsyncClient:
         return self._injected_client or httpx.AsyncClient(base_url=GRAPH_BASE, timeout=30)
+
+    async def _ensure_identity(self, client: httpx.AsyncClient, headers: dict) -> SourceIdentity:
+        """Resolves and caches `/me` once per collector instance -- see
+        `mail_graph.fetch_me_identity`."""
+        if self._identity is None:
+            self._identity = await fetch_me_identity(client, headers)
+        return self._identity
+
+    async def whoami(self) -> SourceIdentity:
+        if self._identity is not None:
+            return self._identity
+        token = await asyncio.to_thread(
+            acquire_token_silent, self.client_id, self.tenant_id, self.token_cache_path, SCOPES
+        )
+        headers = {"Authorization": f"Bearer {token}"}
+        client = self._client()
+        owns_client = self._injected_client is None
+        try:
+            return await self._ensure_identity(client, headers)
+        finally:
+            if owns_client:
+                await client.aclose()
 
     async def poll(self) -> list[IncomingMessage]:
         token = await asyncio.to_thread(
@@ -149,9 +181,10 @@ class TeamsCollector:
         client = self._client()
         owns_client = self._injected_client is None
         try:
+            identity = await self._ensure_identity(client, headers)
             out: list[IncomingMessage] = []
-            out.extend(await self._poll_chats(client, headers, since))
-            out.extend(await self._poll_channels(client, headers, cutoff))
+            out.extend(await self._poll_chats(client, headers, since, identity))
+            out.extend(await self._poll_channels(client, headers, cutoff, identity))
             return out
         finally:
             if owns_client:
@@ -159,7 +192,9 @@ class TeamsCollector:
 
     # --- 1:1 / group chats ------------------------------------------------
 
-    async def _poll_chats(self, client: httpx.AsyncClient, headers: dict, since: str) -> list[IncomingMessage]:
+    async def _poll_chats(
+        self, client: httpx.AsyncClient, headers: dict, since: str, identity: SourceIdentity | None
+    ) -> list[IncomingMessage]:
         out: list[IncomingMessage] = []
         for chat in await self._paginate(client, headers, "/me/chats", {"$top": "50"}):
             chat_id = chat["id"]
@@ -169,10 +204,10 @@ class TeamsCollector:
                 "$filter": f"lastModifiedDateTime gt {since}",
             }
             messages = await self._paginate(client, headers, f"/chats/{chat_id}/messages", params)
-            out.extend(self._map_chat_message(chat_id, m) for m in messages)
+            out.extend(self._map_chat_message(chat_id, m, identity) for m in messages)
         return out
 
-    def _map_chat_message(self, chat_id: str, m: dict) -> IncomingMessage:
+    def _map_chat_message(self, chat_id: str, m: dict, identity: SourceIdentity | None) -> IncomingMessage:
         author, author_display = _extract_author(m)
         body = m.get("body") or {}
 
@@ -189,13 +224,18 @@ class TeamsCollector:
             reply_to_external_id=None,  # chat messages have no replyToId (Graph docs)
             attachments=_map_attachments(m),
             reactions=_map_reactions(m),
+            # Any message in a chat you're a participant of is addressed to
+            # you -- "DM is always direct", same convention other collectors
+            # use -- regardless of whether identity resolution succeeded.
+            mentions_me=MentionKind.direct,
+            from_me=_is_me(author, identity),
             raw=m,
         )
 
     # --- Channels -----------------------------------------------------------
 
     async def _poll_channels(
-        self, client: httpx.AsyncClient, headers: dict, cutoff: datetime
+        self, client: httpx.AsyncClient, headers: dict, cutoff: datetime, identity: SourceIdentity | None
     ) -> list[IncomingMessage]:
         out: list[IncomingMessage] = []
         for team in await self._paginate(client, headers, "/me/joinedTeams", {}):
@@ -207,7 +247,7 @@ class TeamsCollector:
                     created = _parse_dt(m.get("createdDateTime"))
                     if created is not None and created < cutoff:
                         continue
-                    out.append(self._map_channel_message(team_id, channel_id, m))
+                    out.append(self._map_channel_message(team_id, channel_id, m, identity))
         return out
 
     async def _list_channel_messages(
@@ -230,7 +270,9 @@ class TeamsCollector:
             pages += 1
         return out
 
-    def _map_channel_message(self, team_id: str, channel_id: str, m: dict) -> IncomingMessage:
+    def _map_channel_message(
+        self, team_id: str, channel_id: str, m: dict, identity: SourceIdentity | None
+    ) -> IncomingMessage:
         author, author_display = _extract_author(m)
         body = m.get("body") or {}
         reply_to_id = m.get("replyToId")
@@ -251,6 +293,8 @@ class TeamsCollector:
             ),
             attachments=_map_attachments(m),
             reactions=_map_reactions(m),
+            mentions_me=_compute_channel_mentions_me(m, identity),
+            from_me=_is_me(author, identity),
             raw=m,
         )
 
@@ -289,6 +333,33 @@ def _extract_author(m: dict) -> tuple[str, str | None]:
     if application:
         return application.get("id", "unknown"), application.get("displayName")
     return "unknown", None
+
+
+def _is_me(author_id: str, identity: SourceIdentity | None) -> bool | None:
+    if identity is None:
+        return None
+    return author_id == identity.external_id
+
+
+def _has_personal_mention(m: dict, identity: SourceIdentity) -> bool:
+    """A `chatMessageMention` entry's `mentioned` (chatMessageMentionedIdentitySet,
+    learn.microsoft.com/en-us/graph/api/resources/chatmessagementionedidentityset)
+    carries a `user` sub-object only for a mention of a specific person; an
+    "@team"/"@channel"/everyone-style mention instead carries a `conversation`
+    (teamworkConversationIdentity) with no `user` -- so checking for `user.id`
+    equal to the local user's id, rather than just "any mentions present",
+    correctly excludes channel-wide mentions from personal `direct` addressing."""
+    for mention in m.get("mentions") or []:
+        user = (mention.get("mentioned") or {}).get("user")
+        if user and user.get("id") == identity.external_id:
+            return True
+    return False
+
+
+def _compute_channel_mentions_me(m: dict, identity: SourceIdentity | None) -> MentionKind | None:
+    if identity is None:
+        return None
+    return MentionKind.direct if _has_personal_mention(m, identity) else MentionKind.none
 
 
 def _map_reactions(m: dict) -> list[ReactionSummary]:

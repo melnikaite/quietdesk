@@ -143,6 +143,130 @@ def test_resolve_title_update_is_sticky_when_manual():
     assert resolve_title_update(row, classification) is None
 
 
+# --- vacation mode: resolved_by_other / requires_user_decision (SPEC.md §7.3) --
+
+
+@pytest.mark.asyncio
+async def test_classify_thread_defaults_vacation_fields_when_model_omits_them():
+    # VALID_RESPONSE has no resolved_by_other/requires_user_decision keys at
+    # all -- must default to the safe False/False, never crash the repair loop.
+    llm = _FakeLLMClient([VALID_RESPONSE])
+    config = AppConfig()
+
+    result = await classify_thread(llm, config, _thread_row(), _messages(), "clients: []", [])
+    assert result.resolved_by_other is False
+    assert result.requires_user_decision is False
+
+
+RESOLVED_BY_OTHER_RESPONSE = (
+    '{"title": "x", "urgency": 1, "importance": 1, "environment": "demo", "category": "fyi", '
+    '"resolved_by_other": true, "requires_user_decision": false}'
+)
+
+
+@pytest.mark.asyncio
+async def test_classify_thread_parses_resolved_by_other_true():
+    llm = _FakeLLMClient([RESOLVED_BY_OTHER_RESPONSE])
+    config = AppConfig()
+
+    result = await classify_thread(llm, config, _thread_row(), _messages(), "clients: []", [])
+    assert result.resolved_by_other is True
+    assert result.requires_user_decision is False
+
+
+REQUIRES_DECISION_RESPONSE = (
+    '{"title": "x", "urgency": 2, "importance": 2, "environment": "prod", "category": "question", '
+    '"resolved_by_other": true, "requires_user_decision": true}'
+)
+
+
+@pytest.mark.asyncio
+async def test_classify_thread_requires_user_decision_true_even_alongside_resolved_by_other():
+    # The repair loop/schema layer has no opinion on the override rule
+    # (that's main._maybe_auto_close_task's job) -- it just needs to parse
+    # both booleans faithfully so that logic has real data to work with.
+    llm = _FakeLLMClient([REQUIRES_DECISION_RESPONSE])
+    config = AppConfig()
+
+    result = await classify_thread(llm, config, _thread_row(), _messages(), "clients: []", [])
+    assert result.resolved_by_other is True
+    assert result.requires_user_decision is True
+
+
+@pytest.mark.asyncio
+async def test_classify_thread_repairs_invalid_type_for_requires_user_decision():
+    bad_type_response = (
+        '{"title": "x", "urgency": 1, "importance": 1, "environment": "demo", "category": "fyi", '
+        '"requires_user_decision": 42}'
+    )
+    llm = _FakeLLMClient([bad_type_response, VALID_RESPONSE])
+    config = AppConfig()
+
+    result = await classify_thread(llm, config, _thread_row(), _messages(), "clients: []", [])
+    assert len(llm.calls) == 2
+    assert result.requires_user_decision is False  # from VALID_RESPONSE, which omits it
+
+
+@pytest.mark.asyncio
+async def test_classify_thread_fallback_never_auto_closeable():
+    # The safe fallback (repair loop exhausted) must never itself carry a
+    # resolved_by_other=true signal -- a fallback classification must never
+    # be able to trigger vacation-mode auto-close.
+    llm = _FakeLLMClient(["nope", "nope", "nope"])
+    config = AppConfig()
+
+    result = await classify_thread(llm, config, _thread_row(), _messages(), "clients: []", [])
+    assert result.resolved_by_other is False
+    assert result.requires_user_decision is False
+
+
+def test_build_addressing_context_lists_direct_mentions_and_recent_authorship():
+    from quietdesk.classify.prompts import _build_addressing_context
+
+    messages = [
+        {"author": "alice", "author_display": "Alice", "text": "hi", "ts": "t1", "mentions_me": "none", "from_me": False},
+        {
+            "author": "bob",
+            "author_display": "Bob",
+            "text": "@eugene can you confirm?",
+            "ts": "t2",
+            "mentions_me": "direct",
+            "from_me": False,
+        },
+        {"author": "eugene", "author_display": "Eugene", "text": "sure", "ts": "t3", "mentions_me": None, "from_me": True},
+    ]
+
+    block = _build_addressing_context(messages)
+    assert "Bob directly addressed you" in block
+    assert "Eugene (you)" in block
+    assert "Alice (someone else, not you)" in block
+
+
+def test_build_addressing_context_stays_neutral_when_signals_unknown():
+    from quietdesk.classify.prompts import _build_addressing_context
+
+    # No mentions_me/from_me at all -- must not fabricate a claim either way.
+    block = _build_addressing_context(_messages())
+    assert "none known" in block
+    assert "authorship not computed" in block
+
+
+@pytest.mark.asyncio
+async def test_classify_thread_prompt_includes_addressing_context_grounded_in_real_signals():
+    llm = _FakeLLMClient([VALID_RESPONSE])
+    config = AppConfig()
+    messages = _messages()
+    messages[0]["mentions_me"] = "direct"
+    messages[-1]["from_me"] = True
+
+    await classify_thread(llm, config, _thread_row(), messages, "clients: []", [])
+
+    prompt = llm.calls[0][-1]["content"]
+    assert "Addressing/authorship signals" in prompt
+    assert "Alice directly addressed you" in prompt
+    assert "Eugene (you)" in prompt
+
+
 @pytest.mark.asyncio
 async def test_fetch_few_shot_components_filters_by_prompt_name_and_enabled(tmp_path):
     conn = await connect(tmp_path / "test.db")

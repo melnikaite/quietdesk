@@ -39,6 +39,57 @@ def _render_messages(messages: Sequence[Any]) -> list[str]:
     return [_format_message(row) for row in messages]
 
 
+# How many of the most recent messages' authorship (from_me) to spell out
+# verbatim in the addressing/authorship context block -- enough to tell
+# "the last word here was someone else's" without repeating the whole thread.
+_AUTHORSHIP_TAIL_COUNT = 3
+
+
+def _build_addressing_context(messages: Sequence[Any]) -> str:
+    """Deterministic, collector-computed grounding for the two vacation-mode
+    judgment fields (`Classification.resolved_by_other`/
+    `.requires_user_decision`, CLAUDE.md): which messages have
+    `mentions_me == 'direct'` (an explicit @mention/To of the user, or any
+    message in a 1:1 DM/thread -- see `models.MentionKind`) and whether the
+    most recent message(s) are `from_me`.
+
+    Deliberately never decides "resolved" or "addressed to me" itself --
+    that natural-language judgment stays the LLM's job (see
+    `_CLASSIFICATION_INSTRUCTIONS`); this only states the ground-truth facts
+    the judgment should be grounded in. `mentions_me`/`from_me` are `None`
+    when a collector doesn't compute the signal yet (see `models.py`) --
+    rendered here as "unknown", kept distinct from a confirmed "none"/"not
+    you" so the prompt never overclaims a signal that isn't actually there.
+    """
+    direct_mentions: list[str] = []
+    for row in messages:
+        if _field(row, "mentions_me") == "direct":
+            author = _field(row, "author_display") or _field(row, "author", "unknown")
+            ts = _field(row, "ts", "")
+            direct_mentions.append(f"- [{ts}] {author} directly addressed you (@mention or 1:1 DM/email)")
+
+    lines = ["Messages that directly addressed you (@mention, or a 1:1 DM/email):"]
+    if direct_mentions:
+        lines.extend(direct_mentions)
+    else:
+        lines.append("- none known (either genuinely none, or this collector doesn't compute the signal yet)")
+
+    lines.append("Most recent message(s), author identity:")
+    for row in list(messages)[-_AUTHORSHIP_TAIL_COUNT:]:
+        author = _field(row, "author_display") or _field(row, "author", "unknown")
+        ts = _field(row, "ts", "")
+        from_me = _field(row, "from_me")
+        if from_me is True:
+            who = "you"
+        elif from_me is False:
+            who = "someone else, not you"
+        else:
+            who = "unknown -- authorship not computed for this message"
+        lines.append(f"- [{ts}] {author} ({who})")
+
+    return "\n".join(lines)
+
+
 def _fit_head_tail(lines: list[str], char_budget: int) -> str:
     """Head+tail fallback: keep the first few messages plus as many of the
     most recent ones as fit, dropping the ones in between (SPEC.md §4.4)."""
@@ -116,11 +167,15 @@ def build_classification_prompt(
         thread_body = _fit_head_tail(lines, char_budget)
 
     title_line = f"Thread subject: {sanitize_input_text(thread_title)}\n" if thread_title else ""
+    addressing_context = _build_addressing_context(messages)
 
     return (
         f"{_CLASSIFICATION_INSTRUCTIONS}\n"
         f"--- Client/environment mapping (clients.yaml) ---\n{clients_yaml}\n"
         f"--- End mapping ---\n\n"
+        f"--- Addressing/authorship signals (deterministic, ground truth) ---\n"
+        f"{addressing_context}\n"
+        f"--- End addressing/authorship signals ---\n\n"
         f"--- Thread ---\n{title_line}{thread_body}\n--- End thread ---\n"
     )
 
@@ -137,6 +192,22 @@ output a single JSON object with exactly these keys:
 (empty array if none apply)
 - "environment": one of "demo", "prod", "unknown"
 - "category": one of "question", "incident", "fyi", "action_required", "spam"
+- "resolved_by_other": boolean, true only if the thread's most recent \
+activity clearly indicates the matter was already resolved/handled by \
+someone OTHER than the local user (explicit resolution language -- \
+"fixed", "done", "closing this", "all set", etc -- said by someone who is \
+not the local user). Use the "Most recent message(s), author identity" \
+facts below as ground truth for who said it; false if unclear or if the \
+local user is the one who said it.
+- "requires_user_decision": boolean, true if someone explicitly asked the \
+LOCAL USER PERSONALLY -- by name, by @mention, or in a 1:1 DM/direct \
+email -- to decide, confirm, approve, or verify something themselves. Use \
+the "directly addressed you" facts below as ground truth for this. This \
+field OVERRIDES "resolved_by_other": if a message both looks resolved AND \
+explicitly asks the local user to personally confirm/decide/verify \
+something, set requires_user_decision=true (and it does not matter what \
+resolved_by_other is set to) -- a thread that explicitly needs the user's \
+own decision must never be treated as settled.
 
 Output ONLY the JSON object — no markdown code fences, no explanation, no
 text before or after it.\

@@ -22,9 +22,11 @@ storage.ingest_message's job, not this collector's.
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import aiosqlite
 import httpx
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
@@ -33,14 +35,24 @@ from quietdesk.collectors.base import CredentialError, segment_by_time_gap
 from quietdesk.models import (
     Attachment,
     IncomingMessage,
+    MentionKind,
     PluginManifest,
     ReactionSummary,
     ReactionSupport,
+    SourceIdentity,
 )
+from quietdesk.storage import get_contact_display_name, upsert_contact
 
 PROTOCOL_VERSION = "1.0"
 DEFAULT_REPOLL_WINDOW = timedelta(hours=48)
 DEFAULT_SEGMENT_GAP = timedelta(minutes=45)
+
+# Slack's raw mention syntax: `<@U0123ABC>` or `<@U0123ABC|somelabel>` for a
+# personal user mention, `<!channel>`/`<!here>`/`<!everyone>` for a broadcast
+# that addresses everyone in the channel, not any one person specifically
+# (see MentionKind.direct's docstring in models.py -- a broadcast is never
+# `direct`, and this regex deliberately does not match it).
+_MENTION_RE = re.compile(r"<@([A-Z0-9]+)(?:\|[^>]*)?>")
 
 
 def parse_slack_ts(value: str) -> datetime:
@@ -71,6 +83,7 @@ class SlackCollector:
         segment_gap: timedelta = DEFAULT_SEGMENT_GAP,
         media_dir: Path | None = None,
         client: WebClient | None = None,
+        conn: aiosqlite.Connection | None = None,
     ) -> None:
         if not token:
             raise CredentialError(
@@ -90,6 +103,14 @@ class SlackCollector:
         self.segment_gap = segment_gap
         self.media_dir = media_dir or (Path.home() / ".quietdesk" / "media")
         self.client = client or WebClient(token=token)
+        # Optional -- lets a caller share the same ingestion connection so
+        # contact-name upserts (see _resolve_display_name) land in the same
+        # transaction as the rest of a poll's writes. `None` (the default,
+        # and what the plugin loader constructs today, since it only passes
+        # `sources.config_json` keys) just means mention-text resolution
+        # runs without a persistent cache -- still correct, just re-fetches
+        # display names via the API more often.
+        self.conn = conn
         self.manifest = PluginManifest(
             name="slack",
             version="0.1.0",
@@ -98,10 +119,34 @@ class SlackCollector:
             fixed_reactions=[],
             voice_attachments=True,
             read_cursor=True,
+            identity=True,
             platforms=["macos", "windows", "linux"],
+        )
+        # Instance-level, populated lazily on first `poll()`/lookup rather
+        # than re-fetched per message -- a fresh collector is instantiated
+        # per poll iteration (see plugins/loader.py), so this only avoids
+        # redundant API calls *within* one poll, not across polls.
+        self._identity: SourceIdentity | None = None
+        self._dm_channel_cache: dict[str, bool] = {}
+        self._display_name_cache: dict[str, str] = {}
+
+    async def whoami(self) -> SourceIdentity:
+        """Token-owner identity via `auth.test` (SPEC.md's per-source
+        `whoami()` -- see Collector protocol in models.py). `auth.test`'s
+        response includes `user` (the token owner's Slack username) and
+        `user_id`; that's a real, stable, human-readable name already on
+        the response, so no extra `users.info` round trip is needed for the
+        common case."""
+        resp = await asyncio.to_thread(self.client.auth_test)
+        return SourceIdentity(
+            external_id=resp["user_id"],
+            display_name=resp.get("user"),
+            handles=[],
         )
 
     async def poll(self) -> list[IncomingMessage]:
+        if self._identity is None:
+            self._identity = await self.whoami()
         oldest = (datetime.now(UTC) - self.repoll_window).timestamp()
         out: list[IncomingMessage] = []
         for channel_id in self.channel_ids:
@@ -199,21 +244,96 @@ class SlackCollector:
             for r in m.get("reactions", [])
         ]
 
+        raw_text = m.get("text", "")
+        raw_user = m.get("user")
+
         return IncomingMessage(
             source=self.source_id,
             external_id=make_external_id(channel_id, ts),
             thread_key=thread_key,
-            author=m.get("user") or m.get("bot_id") or "unknown",
+            author=raw_user or m.get("bot_id") or "unknown",
             author_display=m.get("username"),
-            text=m.get("text", ""),
+            text=await self._resolve_mention_text(raw_text),
             ts=parse_slack_ts(ts),
             edited_at=edited_at,
             deep_link=await self._permalink(channel_id, ts),
             reply_to_external_id=reply_to,
             attachments=await self._map_attachments(m.get("files", [])),
             reactions=reactions,
+            mentions_me=await self._compute_mentions_me(channel_id, raw_text),
+            from_me=(raw_user == self._identity.external_id) if self._identity else None,
             raw=m,
         )
+
+    async def _is_dm_channel(self, channel_id: str) -> bool:
+        """A 1:1 DM (`conversations.info`'s `is_im`) always addresses the
+        local user directly, regardless of literal `<@...>` mention syntax
+        -- see MentionKind.direct's docstring. Cached per channel per
+        collector instance since the channel type never changes mid-poll."""
+        if channel_id not in self._dm_channel_cache:
+            try:
+                resp = await asyncio.to_thread(self.client.conversations_info, channel=channel_id)
+                self._dm_channel_cache[channel_id] = bool(resp.get("channel", {}).get("is_im"))
+            except SlackApiError:
+                self._dm_channel_cache[channel_id] = False
+        return self._dm_channel_cache[channel_id]
+
+    async def _compute_mentions_me(self, channel_id: str, text: str) -> MentionKind:
+        if await self._is_dm_channel(channel_id):
+            return MentionKind.direct
+        self_id = self._identity.external_id if self._identity else None
+        if self_id is not None and self_id in _MENTION_RE.findall(text):
+            return MentionKind.direct
+        # Neither a DM nor an explicit self-mention -- this also covers
+        # `<!channel>`/`<!here>`/`<!everyone>` broadcasts, which _MENTION_RE
+        # never matches (they are not the user's own id, see MentionKind's
+        # docstring: a broadcast is not personal addressing).
+        return MentionKind.none
+
+    async def _resolve_mention_text(self, text: str) -> str:
+        """Replace `<@U0123ABC>` mention syntax with a readable `@Display
+        Name` before the text is stored, via the `contacts` table as a
+        cache. Never raises -- a lookup failure just leaves the raw
+        `<@U0123ABC>` token in place rather than breaking ingestion."""
+        user_ids = set(_MENTION_RE.findall(text))
+        if not user_ids:
+            return text
+        replacements = {uid: await self._resolve_display_name(uid) for uid in user_ids}
+
+        def _sub(match: re.Match[str]) -> str:
+            display = replacements.get(match.group(1))
+            return f"@{display}" if display else match.group(0)
+
+        return _MENTION_RE.sub(_sub, text)
+
+    async def _resolve_display_name(self, user_id: str) -> str | None:
+        if user_id in self._display_name_cache:
+            return self._display_name_cache[user_id]
+
+        if self.conn is not None:
+            cached = await get_contact_display_name(self.conn, self.source_id, user_id)
+            if cached:
+                self._display_name_cache[user_id] = cached
+                return cached
+
+        try:
+            resp = await asyncio.to_thread(self.client.users_info, user=user_id)
+        except SlackApiError:
+            return None
+
+        profile = resp.get("user", {}) if resp else {}
+        display = (
+            profile.get("profile", {}).get("display_name")
+            or profile.get("real_name")
+            or profile.get("name")
+        )
+        if not display:
+            return None
+
+        self._display_name_cache[user_id] = display
+        if self.conn is not None:
+            await upsert_contact(self.conn, self.source_id, user_id, display)
+        return display
 
     async def _map_attachments(self, files: list[dict]) -> list[Attachment]:
         out = []

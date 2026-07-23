@@ -78,6 +78,9 @@ const el = {
   claudeModeControl: document.getElementById("claudeModeControl"),
   doneBtn: document.getElementById("doneBtn"),
   taskMeta: document.getElementById("taskMeta"),
+  autoClosedBanner: document.getElementById("autoClosedBanner"),
+  autoClosedText: document.getElementById("autoClosedText"),
+  reopenBtn: document.getElementById("reopenBtn"),
   relatedSection: document.getElementById("relatedSection"),
   relatedList: document.getElementById("relatedList"),
   timeline: document.getElementById("timeline"),
@@ -511,7 +514,43 @@ function renderTaskMeta(task) {
     span.textContent = c;
     el.taskMeta.appendChild(span);
   }
+  if (task.requires_user_decision) {
+    const span = document.createElement("span");
+    span.className = "chip chip-needs-you";
+    span.textContent = "needs your decision";
+    span.title = "Someone explicitly asked you personally to decide/confirm/verify something — held for you, never auto-closed or muted.";
+    el.taskMeta.appendChild(span);
+  }
 }
+
+// --- auto-closed badge (vacation mode, SPEC.md) -----------------------------
+//
+// Impossible-to-miss by design (CLAUDE.md: an automatic status change must
+// be visible and reversible, never a silent disappearance): a task the
+// vacation-mode auto-close pipeline closed on its own always shows this
+// banner with a one-click Reopen, right above the timeline.
+
+function renderAutoClosedBanner(task) {
+  if (!task.auto_closed_reason) {
+    el.autoClosedBanner.hidden = true;
+    return;
+  }
+  el.autoClosedBanner.hidden = false;
+  el.autoClosedText.textContent = `Auto-closed while you were away: ${task.auto_closed_reason}`;
+}
+
+el.reopenBtn.addEventListener("click", async () => {
+  if (!state.currentTaskId) return;
+  try {
+    await postJSON(`/api/tasks/${encodeURIComponent(state.currentTaskId)}/reopen`, {});
+  } catch (err) {
+    showToast(`Could not reopen: ${err.message}`);
+    return;
+  }
+  showToast("Task reopened.");
+  await loadTaskDetail(state.currentTaskId);
+  refreshTasks().catch(() => {});
+});
 
 async function loadProjectSuggestion(taskId, container) {
   let suggestion;
@@ -1473,6 +1512,7 @@ if (!supportsRecording()) {
 async function loadTaskDetail(taskId) {
   el.taskTitle.textContent = "Loading…";
   el.taskMeta.innerHTML = "";
+  el.autoClosedBanner.hidden = true;
   el.projectControl.innerHTML = "";
   el.claudeModeControl.innerHTML = "";
   el.timeline.innerHTML = "";
@@ -1489,6 +1529,7 @@ async function loadTaskDetail(taskId) {
   const task = detail.task;
   el.taskTitle.textContent = (task.claude_mode === "private" ? "\u{1F512} " : "") + task.title;
   renderTaskMeta(task);
+  renderAutoClosedBanner(task);
   renderProjectControl(task);
   renderClaudeModeControl(task);
 
@@ -1700,6 +1741,12 @@ function maybeNotify(taskId, info, isNewTask) {
   const newCountIncreased = (info.new_count || 0) > previousNewCount;
 
   if (!isNewTask && !newCountIncreased) return; // nothing genuinely new to alert on
+
+  // Vacation mode (SPEC.md): a muted project's routine notification signal
+  // is suppressed regardless of urgency -- UNLESS this task explicitly
+  // needs the user's own decision, which always still surfaces (muting
+  // suppresses routine noise, never "someone is asking you directly").
+  if (info.muted && !info.requires_user_decision) return;
   if (!crossesUrgencyThreshold(info)) return;
 
   const title = isNewTask ? "New task needs attention" : "Task updated";

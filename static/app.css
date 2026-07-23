@@ -272,6 +272,28 @@ html, body {
   border-radius: 4px;
   padding: 0.1rem 0.5rem;
 }
+.chip-needs-you {
+  background: color-mix(in srgb, var(--yellow) 20%, var(--chip-bg));
+  color: var(--yellow);
+  font-weight: 600;
+}
+
+/* Vacation mode (SPEC.md): impossible-to-miss badge for a task the
+   auto-close pipeline closed on its own, with a one-click Reopen right
+   next to it -- CLAUDE.md: an automatic status change must be visible and
+   reversible, never a silent disappearance. */
+.auto-closed-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--yellow) 14%, var(--bg-alt));
+  color: var(--yellow);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.auto-closed-banner .link-btn { font-weight: 600; }
 
 .related-row {
   display: flex;

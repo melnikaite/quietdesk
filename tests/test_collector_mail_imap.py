@@ -11,12 +11,15 @@ import pytest
 
 from quietdesk.collectors.base import CredentialError
 from quietdesk.collectors.mail_imap import GmailImapCollector, normalize_subject
+from quietdesk.models import MentionKind
 
 
 def build_raw_message(
     message_id="<abc@example.com>",
     subject="Hello",
     from_addr="Alice <alice@example.com>",
+    to_addr=None,
+    cc_addr=None,
     references=None,
     in_reply_to=None,
     body="Hi there",
@@ -26,6 +29,10 @@ def build_raw_message(
     msg["Message-ID"] = message_id
     msg["Subject"] = subject
     msg["From"] = from_addr
+    if to_addr:
+        msg["To"] = to_addr
+    if cc_addr:
+        msg["Cc"] = cc_addr
     msg["Date"] = formatdate(localtime=True)
     if references:
         msg["References"] = references
@@ -92,6 +99,79 @@ async def test_manifest_matches_spec():
     collector = GmailImapCollector(host="imap.gmail.com", username="u", app_password="p", connection=conn)
     assert collector.manifest.reactions.value == "none"
     assert collector.manifest.read_cursor is True
+    assert collector.manifest.identity is True
+
+
+@pytest.mark.asyncio
+async def test_whoami_returns_configured_address_with_no_network_call():
+    conn = FakeImapConnection({b"1": build_raw_message()})
+    collector = GmailImapCollector(
+        host="imap.gmail.com", username="me@example.com", app_password="p", connection=conn
+    )
+
+    identity = await collector.whoami()
+
+    assert identity.external_id == "me@example.com"
+    assert identity.display_name is None
+    assert identity.handles == ["me@example.com"]
+    # whoami() must not touch the IMAP connection at all.
+    assert conn.calls == []
+    assert conn.select_args is None
+
+
+@pytest.mark.asyncio
+async def test_mentions_me_direct_when_in_to():
+    raw = build_raw_message(to_addr="Me <me@example.com>")
+    conn = FakeImapConnection({b"1": raw})
+    collector = GmailImapCollector(host="imap.gmail.com", username="me@example.com", app_password="p", connection=conn)
+
+    messages = await collector.poll()
+
+    assert messages[0].mentions_me == MentionKind.direct
+
+
+@pytest.mark.asyncio
+async def test_mentions_me_cc_when_only_in_cc():
+    raw = build_raw_message(to_addr="someone-else@example.com", cc_addr="Me <me@example.com>")
+    conn = FakeImapConnection({b"1": raw})
+    collector = GmailImapCollector(host="imap.gmail.com", username="me@example.com", app_password="p", connection=conn)
+
+    messages = await collector.poll()
+
+    assert messages[0].mentions_me == MentionKind.cc
+
+
+@pytest.mark.asyncio
+async def test_mentions_me_none_when_absent_from_to_and_cc():
+    raw = build_raw_message(to_addr="someone-else@example.com", cc_addr="another@example.com")
+    conn = FakeImapConnection({b"1": raw})
+    collector = GmailImapCollector(host="imap.gmail.com", username="me@example.com", app_password="p", connection=conn)
+
+    messages = await collector.poll()
+
+    assert messages[0].mentions_me == MentionKind.none
+
+
+@pytest.mark.asyncio
+async def test_from_me_true_when_from_matches_configured_address():
+    raw = build_raw_message(from_addr="Me <me@example.com>")
+    conn = FakeImapConnection({b"1": raw})
+    collector = GmailImapCollector(host="imap.gmail.com", username="me@example.com", app_password="p", connection=conn)
+
+    messages = await collector.poll()
+
+    assert messages[0].from_me is True
+
+
+@pytest.mark.asyncio
+async def test_from_me_false_when_from_does_not_match():
+    raw = build_raw_message(from_addr="Alice <alice@example.com>")
+    conn = FakeImapConnection({b"1": raw})
+    collector = GmailImapCollector(host="imap.gmail.com", username="me@example.com", app_password="p", connection=conn)
+
+    messages = await collector.poll()
+
+    assert messages[0].from_me is False
 
 
 @pytest.mark.asyncio

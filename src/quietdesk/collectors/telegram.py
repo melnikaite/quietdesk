@@ -22,10 +22,20 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import aiosqlite
 from telethon import TelegramClient
 
 from quietdesk.collectors.base import CredentialError
-from quietdesk.models import Attachment, IncomingMessage, PluginManifest, ReactionSummary, ReactionSupport
+from quietdesk.models import (
+    Attachment,
+    IncomingMessage,
+    MentionKind,
+    PluginManifest,
+    ReactionSummary,
+    ReactionSupport,
+    SourceIdentity,
+)
+from quietdesk.storage import get_contact_display_name, upsert_contact
 
 PROTOCOL_VERSION = "1.0"
 DEFAULT_REPOLL_WINDOW = timedelta(hours=48)
@@ -61,6 +71,15 @@ def _bare_channel_id(dialog_id: int) -> int:
     return abs(dialog_id)
 
 
+def _is_private_dialog(dialog_id: int) -> bool:
+    """Telegram's own id convention (already relied on by
+    `_bare_channel_id` above): a positive dialog id is a 1:1 user chat, a
+    negative one is a basic group, and a `-100`-prefixed one is a
+    channel/supergroup. No extra `get_entity` round trip needed to tell a
+    private chat from a group."""
+    return dialog_id > 0
+
+
 class TelegramCollector:
     """Collector protocol implementation for a Telegram account (userbot).
 
@@ -84,6 +103,7 @@ class TelegramCollector:
         fetch_limit: int = DEFAULT_FETCH_LIMIT,
         media_dir: Path | None = None,
         client: TelegramClient | None = None,
+        conn: aiosqlite.Connection | None = None,
     ) -> None:
         if not api_id or not api_hash:
             raise CredentialError(
@@ -105,6 +125,10 @@ class TelegramCollector:
         self.fetch_limit = fetch_limit
         self.media_dir = media_dir or (Path.home() / ".quietdesk" / "media")
         self.client = client or TelegramClient(session_path, api_id, api_hash)
+        # Optional -- see SlackCollector.__init__'s `conn` docstring for the
+        # same convention: `None` (what the plugin loader constructs today)
+        # just means mention-text resolution has no persistent cache.
+        self.conn = conn
         self.manifest = PluginManifest(
             name="telegram",
             version="0.1.0",
@@ -113,11 +137,33 @@ class TelegramCollector:
             fixed_reactions=DEFAULT_FIXED_REACTIONS,
             voice_attachments=True,
             read_cursor=True,
+            identity=True,
             platforms=["macos", "windows", "linux"],
+        )
+        # Instance-level, populated lazily -- see SlackCollector's identical
+        # comment: a fresh collector is instantiated per poll iteration, so
+        # this only avoids redundant calls *within* one poll.
+        self._identity: SourceIdentity | None = None
+        self._display_name_cache: dict[str, str] = {}
+
+    async def whoami(self) -> SourceIdentity:
+        """The userbot account's own identity via Telethon's `get_me()`."""
+        await self._ensure_connected()
+        me = await self.client.get_me()
+        display_name = " ".join(
+            part for part in (getattr(me, "first_name", None), getattr(me, "last_name", None)) if part
+        ) or None
+        username = getattr(me, "username", None)
+        return SourceIdentity(
+            external_id=str(me.id),
+            display_name=display_name,
+            handles=[f"@{username}"] if username else [],
         )
 
     async def poll(self) -> list[IncomingMessage]:
         await self._ensure_connected()
+        if self._identity is None:
+            self._identity = await self.whoami()
         cutoff = datetime.now(UTC) - self.repoll_window
         out: list[IncomingMessage] = []
         for dialog_id in self.dialog_ids:
@@ -158,6 +204,13 @@ class TelegramCollector:
 
         sender_id = getattr(message, "sender_id", None)
         author = str(sender_id) if sender_id is not None else "unknown"
+        raw_text = message.text or ""
+
+        from_me = (
+            str(sender_id) == self._identity.external_id
+            if self._identity is not None and sender_id is not None
+            else None
+        )
 
         return IncomingMessage(
             source=self.source_id,
@@ -165,7 +218,7 @@ class TelegramCollector:
             thread_key=str(dialog_id),
             author=author,
             author_display=None,
-            text=message.text or "",
+            text=await self._resolve_mention_text(message, raw_text),
             ts=msg_date,
             edited_at=edit_date,
             deep_link=make_deep_link(dialog_id, message.id),
@@ -174,8 +227,97 @@ class TelegramCollector:
             ),
             attachments=await self._map_attachments(dialog_id, message),
             reactions=self._map_reactions(message),
+            mentions_me=self._compute_mentions_me(dialog_id, message),
+            from_me=from_me,
             raw=self._raw_dict(message),
         )
+
+    def _compute_mentions_me(self, dialog_id: int, message) -> MentionKind:
+        if _is_private_dialog(dialog_id):
+            return MentionKind.direct
+        if self._has_self_mention(message):
+            return MentionKind.direct
+        return MentionKind.none
+
+    def _has_self_mention(self, message) -> bool:
+        """Telethon exposes group-message mentions as entities on
+        `message.entities`: `MessageEntityMentionName` carries the mentioned
+        user's id directly, `MessageEntityMention` is a plain `@username`
+        text token (its entity only records the offset/length, not whose
+        username -- compare the substring against our own handles)."""
+        if self._identity is None:
+            return False
+        entities = getattr(message, "entities", None) or []
+        own_handles = {h.lstrip("@").lower() for h in self._identity.handles}
+        text = message.text or ""
+        for entity in entities:
+            kind = entity.__class__.__name__
+            if kind == "MessageEntityMentionName":
+                if str(getattr(entity, "user_id", None)) == self._identity.external_id:
+                    return True
+            elif kind == "MessageEntityMention":
+                offset, length = entity.offset, entity.length
+                mention = text[offset : offset + length].lstrip("@").lower()
+                if mention in own_handles:
+                    return True
+        return False
+
+    async def _resolve_mention_text(self, message, text: str) -> str:
+        """Replace other users' `@username` mention entities with a
+        readable display name before the text is stored, via the
+        `contacts` table as a cache. Never raises -- a lookup failure just
+        leaves the raw `@username` token in place rather than breaking
+        ingestion."""
+        entities = getattr(message, "entities", None) or []
+        mention_entities = [
+            e for e in entities if e.__class__.__name__ in ("MessageEntityMention", "MessageEntityMentionName")
+        ]
+        if not mention_entities:
+            return text
+        # Replace back-to-front so earlier substitutions don't shift the
+        # offsets of entities not yet processed.
+        for entity in sorted(mention_entities, key=lambda e: e.offset, reverse=True):
+            offset, length = entity.offset, entity.length
+            if entity.__class__.__name__ == "MessageEntityMentionName":
+                key = str(getattr(entity, "user_id", None))
+            else:
+                key = text[offset : offset + length].lstrip("@")
+            display = await self._resolve_display_name(key)
+            if display:
+                text = text[:offset] + f"@{display}" + text[offset + length :]
+        return text
+
+    async def _resolve_display_name(self, key: str) -> str | None:
+        if key in self._display_name_cache:
+            return self._display_name_cache[key]
+
+        if self.conn is not None:
+            cached = await get_contact_display_name(self.conn, self.source_id, key)
+            if cached:
+                self._display_name_cache[key] = cached
+                return cached
+
+        try:
+            entity = await self.client.get_entity(int(key) if key.isdigit() else key)
+        except Exception:
+            return None
+
+        display = (
+            " ".join(
+                part
+                for part in (getattr(entity, "first_name", None), getattr(entity, "last_name", None))
+                if part
+            )
+            or getattr(entity, "username", None)
+            or getattr(entity, "title", None)
+        )
+        if not display:
+            return None
+
+        self._display_name_cache[key] = display
+        if self.conn is not None:
+            await upsert_contact(self.conn, self.source_id, key, display)
+        return display
 
     def _raw_dict(self, message) -> dict:
         try:

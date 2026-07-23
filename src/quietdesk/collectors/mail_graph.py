@@ -26,7 +26,14 @@ import httpx
 import msal
 
 from quietdesk.collectors.base import CredentialError
-from quietdesk.models import Attachment, IncomingMessage, PluginManifest, ReactionSupport
+from quietdesk.models import (
+    Attachment,
+    IncomingMessage,
+    MentionKind,
+    PluginManifest,
+    ReactionSupport,
+    SourceIdentity,
+)
 
 PROTOCOL_VERSION = "1.0"
 DEFAULT_WINDOW = timedelta(hours=48)
@@ -34,8 +41,8 @@ GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 SCOPES = ["Mail.Read"]
 
 MESSAGE_SELECT = (
-    "id,conversationId,subject,from,receivedDateTime,bodyPreview,body,"
-    "webLink,internetMessageId,isRead,hasAttachments"
+    "id,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime,"
+    "bodyPreview,body,webLink,internetMessageId,isRead,hasAttachments"
 )
 
 
@@ -84,6 +91,61 @@ def acquire_token_silent(
     return result["access_token"]
 
 
+async def fetch_me_identity(client: httpx.AsyncClient, headers: dict) -> SourceIdentity:
+    """`GET /me` -- shared by `GraphMailCollector` and `TeamsCollector` (both
+    Graph-backed, both already sharing MSAL token acquisition) so the `/me`
+    request/parsing logic isn't duplicated across two modules. Delegated
+    scope requirement: none beyond what each collector already requests --
+    `/me`'s basic profile properties (`id`, `displayName`, `mail`,
+    `userPrincipalName`) are readable under any delegated Graph scope.
+    `handles` includes both `mail` and `userPrincipalName` when present since
+    real-world tenants sometimes differ between the two (e.g. a UPN that
+    isn't a routable SMTP address) -- callers matching a message's To/Cc/from
+    address should check against any handle, not just one.
+    """
+    resp = await client.get("/me", headers=headers)
+    resp.raise_for_status()
+    data = resp.json()
+    handles = [h for h in (data.get("mail"), data.get("userPrincipalName")) if h]
+    return SourceIdentity(external_id=data["id"], display_name=data.get("displayName"), handles=handles)
+
+
+def _recipient_addresses(recipients: list[dict] | None) -> list[str]:
+    out = []
+    for r in recipients or []:
+        addr = (r.get("emailAddress") or {}).get("address")
+        if addr:
+            out.append(addr.lower())
+    return out
+
+
+def _matches_identity(address: str, identity: SourceIdentity) -> bool:
+    """`address` must already be lower-cased by the caller."""
+    return any(h.lower() == address for h in identity.handles)
+
+
+def _compute_mentions_me(m: dict, identity: SourceIdentity | None) -> MentionKind | None:
+    """`direct` if the configured mailbox address is in `toRecipients`,
+    `cc` if it's only in `ccRecipients`, `none` if it's in neither (e.g.
+    BCC, or a mailing list the mailbox subscribes to). `None` (not `none`)
+    only when identity couldn't be resolved at all."""
+    if identity is None:
+        return None
+    if any(_matches_identity(a, identity) for a in _recipient_addresses(m.get("toRecipients"))):
+        return MentionKind.direct
+    if any(_matches_identity(a, identity) for a in _recipient_addresses(m.get("ccRecipients"))):
+        return MentionKind.cc
+    return MentionKind.none
+
+
+def _compute_from_me(address: str | None, identity: SourceIdentity | None) -> bool | None:
+    if identity is None:
+        return None
+    if not address:
+        return False
+    return _matches_identity(address.lower(), identity)
+
+
 class GraphMailCollector:
     def __init__(
         self,
@@ -109,6 +171,7 @@ class GraphMailCollector:
         self.window = window
         self.media_dir = media_dir or (Path.home() / ".quietdesk" / "media")
         self._injected_client = http_client
+        self._identity: SourceIdentity | None = None
         self.manifest = PluginManifest(
             name="mail_graph",
             version="0.1.0",
@@ -117,11 +180,34 @@ class GraphMailCollector:
             fixed_reactions=[],
             voice_attachments=True,
             read_cursor=True,
+            identity=True,
             platforms=["macos", "windows", "linux"],
         )
 
     def _client(self) -> httpx.AsyncClient:
         return self._injected_client or httpx.AsyncClient(base_url=GRAPH_BASE, timeout=30)
+
+    async def _ensure_identity(self, client: httpx.AsyncClient, headers: dict) -> SourceIdentity:
+        """Resolves and caches `/me` once per collector instance -- see
+        `fetch_me_identity`."""
+        if self._identity is None:
+            self._identity = await fetch_me_identity(client, headers)
+        return self._identity
+
+    async def whoami(self) -> SourceIdentity:
+        if self._identity is not None:
+            return self._identity
+        token = await asyncio.to_thread(
+            acquire_token_silent, self.client_id, self.tenant_id, self.token_cache_path
+        )
+        headers = {"Authorization": f"Bearer {token}"}
+        client = self._client()
+        owns_client = self._injected_client is None
+        try:
+            return await self._ensure_identity(client, headers)
+        finally:
+            if owns_client:
+                await client.aclose()
 
     async def poll(self) -> list[IncomingMessage]:
         token = await asyncio.to_thread(
@@ -133,6 +219,7 @@ class GraphMailCollector:
         client = self._client()
         owns_client = self._injected_client is None
         try:
+            identity = await self._ensure_identity(client, headers)
             out: list[IncomingMessage] = []
             url: str | None = "/me/mailFolders/inbox/messages"
             params = {
@@ -146,7 +233,7 @@ class GraphMailCollector:
                 resp.raise_for_status()
                 data = resp.json()
                 for m in data.get("value", []):
-                    out.append(await self._map_message(client, headers, m))
+                    out.append(await self._map_message(client, headers, m, identity))
                 url = data.get("@odata.nextLink")
                 params = None  # nextLink already carries its own query string
             return out
@@ -154,7 +241,9 @@ class GraphMailCollector:
             if owns_client:
                 await client.aclose()
 
-    async def _map_message(self, client: httpx.AsyncClient, headers: dict, m: dict) -> IncomingMessage:
+    async def _map_message(
+        self, client: httpx.AsyncClient, headers: dict, m: dict, identity: SourceIdentity | None
+    ) -> IncomingMessage:
         from_addr = (m.get("from") or {}).get("emailAddress") or {}
         received = m.get("receivedDateTime")
         ts = datetime.fromisoformat(received.replace("Z", "+00:00")) if received else datetime.now(UTC)
@@ -182,6 +271,8 @@ class GraphMailCollector:
             reply_to_external_id=None,  # not derivable from the list endpoint alone
             attachments=attachments,
             reactions=[],  # ReactionSupport.none
+            mentions_me=_compute_mentions_me(m, identity),
+            from_me=_compute_from_me(from_addr.get("address"), identity),
             raw=m,
         )
 

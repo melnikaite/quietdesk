@@ -10,6 +10,7 @@ reactions: any            # Slack supports arbitrary custom :emoji: reactions
 fixed_reactions: []       # not applicable when reactions == any
 voice_attachments: true   # audio files are downloaded to ~/.quietdesk/media/
 read_cursor: true         # conversations.mark implements an explicit read cursor
+identity: true            # auth.test resolves the token owner's SourceIdentity
 platforms:
   - macos
   - windows

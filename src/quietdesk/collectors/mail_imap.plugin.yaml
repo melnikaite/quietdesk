@@ -8,6 +8,7 @@ reactions: none
 fixed_reactions: []
 voice_attachments: true   # audio attachments are downloaded to ~/.quietdesk/media/
 read_cursor: true         # IMAP \Seen is a true per-message flag (STORE +FLAGS \Seen)
+identity: true            # whoami() is a local return of the configured username, no network call
 platforms:
   - macos
   - windows

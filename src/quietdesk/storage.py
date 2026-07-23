@@ -9,6 +9,7 @@ and it's this layer's job to turn that into "what's actually new".
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -80,13 +81,16 @@ async def ingest_message(
         """
         INSERT INTO messages (
             source, external_id, thread_id, author, author_display, text, ts,
-            edited_at, deep_link, reply_to_external_id, attachments_json, raw_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            edited_at, deep_link, reply_to_external_id, attachments_json, raw_json,
+            mentions_me, from_me
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (source, external_id) DO UPDATE SET
             text = excluded.text,
             edited_at = excluded.edited_at,
             attachments_json = excluded.attachments_json,
-            raw_json = excluded.raw_json
+            raw_json = excluded.raw_json,
+            mentions_me = excluded.mentions_me,
+            from_me = excluded.from_me
         """,
         (
             message.source,
@@ -101,6 +105,8 @@ async def ingest_message(
             message.reply_to_external_id,
             json.dumps([a.model_dump() for a in message.attachments]),
             json.dumps(message.raw),
+            message.mentions_me.value if message.mentions_me else None,
+            None if message.from_me is None else int(message.from_me),
         ),
     )
     row = await (
@@ -137,4 +143,40 @@ async def mark_read_cursor(
             marked_at = excluded.marked_at
         """,
         (source, thread_key, up_to_external_id, _now()),
+    )
+
+
+async def get_contact_display_name(
+    conn: aiosqlite.Connection, source: str, external_author_id: str
+) -> str | None:
+    """Cache-read half of collector mention-text resolution: a display name
+    already on record in `contacts` for this (source, external_author_id)
+    pair, or `None` if it hasn't been resolved yet (a cache miss, not an
+    error) -- callers fall back to a source-API lookup and `upsert_contact`
+    in that case."""
+    row = await (
+        await conn.execute(
+            "SELECT display_name FROM contacts WHERE source = ? AND external_author_id = ?",
+            (source, external_author_id),
+        )
+    ).fetchone()
+    return row["display_name"] if row and row["display_name"] else None
+
+
+async def upsert_contact(
+    conn: aiosqlite.Connection, source: str, external_author_id: str, display_name: str
+) -> None:
+    """Cache a resolved display name for a (source, external_author_id)
+    pair so the next mention of the same person doesn't need another
+    source-API round trip. Collector-facing counterpart of
+    `get_contact_display_name`; does not commit -- callers share the
+    ingestion connection/transaction, same convention as `ingest_message`."""
+    await conn.execute(
+        """
+        INSERT INTO contacts (id, source, external_author_id, display_name)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (source, external_author_id) DO UPDATE SET
+            display_name = excluded.display_name
+        """,
+        (f"contact-{uuid.uuid4().hex[:8]}", source, external_author_id, display_name),
     )

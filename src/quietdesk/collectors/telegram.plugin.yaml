@@ -15,6 +15,7 @@ fixed_reactions:
   - "🎉"
 voice_attachments: true   # voice notes are downloaded to ~/.quietdesk/media/
 read_cursor: true         # send_read_acknowledge implements an explicit read cursor
+identity: true            # get_me() resolves the userbot account's SourceIdentity
 platforms:
   - macos
   - windows

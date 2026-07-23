@@ -36,6 +36,8 @@ CLASSIFICATION_RESPONSE_SCHEMA: dict[str, Any] = {
             "type": "string",
             "enum": [c.value for c in Category if c != Category.unknown],
         },
+        "resolved_by_other": {"type": "boolean"},
+        "requires_user_decision": {"type": "boolean"},
     },
     "required": ["title", "urgency", "importance", "environment", "category"],
 }

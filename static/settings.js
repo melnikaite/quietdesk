@@ -457,6 +457,102 @@ document.getElementById("requestIntegrationForm").addEventListener("submit", asy
 });
 
 // --- Projects --------------------------------------------------------------
+//
+// Vacation mode (SPEC.md): mutes a project's notification-worthiness until
+// `muted_until` and is the gate the daemon's conservative auto-close checks
+// before ever closing one of that project's tasks on its own (see
+// `main._maybe_auto_close_task`). `POST/POST .../mute`/`.../unmute` are
+// dedicated actions, not folded into the generic project PATCH above.
+
+function isProjectMuted(p) {
+  return !!p.muted_until && new Date(p.muted_until) > new Date();
+}
+
+function formatDateTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
+function isoDaysFromNow(days) {
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+async function muteProject(projectId, mutedUntilIso) {
+  try {
+    await postJSON(`/api/projects/${encodeURIComponent(projectId)}/mute`, {
+      muted_until: mutedUntilIso,
+    });
+    showToast(`Muted until ${formatDateTime(mutedUntilIso)}.`);
+    await loadProjects();
+  } catch (err) {
+    showToast(`Could not mute project: ${err.message}`);
+  }
+}
+
+async function unmuteProject(projectId) {
+  try {
+    await postJSON(`/api/projects/${encodeURIComponent(projectId)}/unmute`, {});
+    showToast("Project unmuted.");
+    await loadProjects();
+  } catch (err) {
+    showToast(`Could not unmute project: ${err.message}`);
+  }
+}
+
+function buildMuteControls(p) {
+  const wrap = document.createElement("div");
+  wrap.className = "mute-row";
+
+  const status = document.createElement("span");
+  status.className = "mute-status" + (isProjectMuted(p) ? " mute-status-active" : "");
+  status.textContent = isProjectMuted(p)
+    ? `\u{1F634} Vacation mode: muted until ${formatDateTime(p.muted_until)}`
+    : "Vacation mode: not muted";
+  wrap.appendChild(status);
+
+  const week1Btn = document.createElement("button");
+  week1Btn.type = "button";
+  week1Btn.className = "secondary";
+  week1Btn.textContent = "Mute 1 week";
+  week1Btn.addEventListener("click", () => muteProject(p.id, isoDaysFromNow(7)));
+  wrap.appendChild(week1Btn);
+
+  const week2Btn = document.createElement("button");
+  week2Btn.type = "button";
+  week2Btn.className = "secondary";
+  week2Btn.textContent = "Mute 2 weeks";
+  week2Btn.addEventListener("click", () => muteProject(p.id, isoDaysFromNow(14)));
+  wrap.appendChild(week2Btn);
+
+  const dateInput = document.createElement("input");
+  dateInput.type = "date";
+  dateInput.className = "mute-date-input";
+  wrap.appendChild(dateInput);
+
+  const untilBtn = document.createElement("button");
+  untilBtn.type = "button";
+  untilBtn.className = "secondary";
+  untilBtn.textContent = "Mute until…";
+  untilBtn.addEventListener("click", () => {
+    if (!dateInput.value) {
+      showToast("Pick a date first.");
+      return;
+    }
+    muteProject(p.id, new Date(`${dateInput.value}T23:59:59Z`).toISOString());
+  });
+  wrap.appendChild(untilBtn);
+
+  if (isProjectMuted(p)) {
+    const unmuteBtn = document.createElement("button");
+    unmuteBtn.type = "button";
+    unmuteBtn.textContent = "Unmute now";
+    unmuteBtn.addEventListener("click", () => unmuteProject(p.id));
+    wrap.appendChild(unmuteBtn);
+  }
+
+  return wrap;
+}
 
 function renderProjects(projects) {
   const container = document.getElementById("projectsList");
@@ -497,6 +593,8 @@ function renderProjects(projects) {
     fieldsWrap.appendChild(labeled("Description", descInput));
     fieldsWrap.appendChild(labeled("Hints (JSON)", hintsArea));
     row.appendChild(fieldsWrap);
+
+    row.appendChild(buildMuteControls(p));
 
     const actions = document.createElement("div");
     actions.className = "settings-row-controls";
@@ -565,6 +663,69 @@ async function loadProjects() {
   } catch (err) {
     state.projects = [];
     container.innerHTML = `<p class="empty-hint">Could not load projects: ${escapeHtml(err.message)}</p>`;
+  }
+}
+
+// --- Vacation mode: auto-closed tasks (SPEC.md) -----------------------------
+//
+// The Inbox (`GET /api/tasks`) only ever lists `status='open'` tasks, so an
+// auto-closed task would otherwise be invisible without this — the
+// task-view badge (app.js's `renderAutoClosedBanner`) only helps once a
+// task is already open, this is the discovery surface (CLAUDE.md: an
+// automatic status change must be visible, never a silent disappearance).
+
+function renderAutoClosedTasks(tasks) {
+  const container = document.getElementById("autoClosedTasksList");
+  container.innerHTML = "";
+  if (!tasks.length) {
+    container.innerHTML = '<p class="empty-hint">No auto-closed tasks.</p>';
+    return;
+  }
+  for (const t of tasks) {
+    const row = document.createElement("div");
+    row.className = "settings-row";
+
+    const main = document.createElement("div");
+    main.className = "settings-row-main";
+    const title = document.createElement("div");
+    title.className = "settings-row-title";
+    title.textContent = t.title;
+    main.appendChild(title);
+    const sub = document.createElement("div");
+    sub.className = "settings-row-sub";
+    const projectBit = t.project_name ? `${t.project_name} · ` : "";
+    sub.textContent = `${projectBit}${t.auto_closed_reason} (closed ${formatDateTime(t.auto_closed_at)})`;
+    main.appendChild(sub);
+    row.appendChild(main);
+
+    const controls = document.createElement("div");
+    controls.className = "settings-row-controls";
+    const reopenBtn = document.createElement("button");
+    reopenBtn.type = "button";
+    reopenBtn.textContent = "Reopen";
+    reopenBtn.addEventListener("click", async () => {
+      try {
+        await postJSON(`/api/tasks/${encodeURIComponent(t.id)}/reopen`, {});
+        showToast("Task reopened.");
+        await loadAutoClosedTasks();
+      } catch (err) {
+        showToast(`Could not reopen: ${err.message}`);
+      }
+    });
+    controls.appendChild(reopenBtn);
+    row.appendChild(controls);
+
+    container.appendChild(row);
+  }
+}
+
+async function loadAutoClosedTasks() {
+  const container = document.getElementById("autoClosedTasksList");
+  try {
+    const tasks = await getJSON("/api/tasks/auto_closed");
+    renderAutoClosedTasks(tasks);
+  } catch (err) {
+    container.innerHTML = `<p class="empty-hint">Could not load auto-closed tasks: ${escapeHtml(err.message)}</p>`;
   }
 }
 
@@ -939,6 +1100,7 @@ async function boot() {
   await loadSourceKinds();
   await loadNotifications();
   await loadPromptComponents();
+  await loadAutoClosedTasks();
 }
 
 boot();

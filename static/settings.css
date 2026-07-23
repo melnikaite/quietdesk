@@ -120,6 +120,40 @@
 }
 .field-label:has(.proj-hints) { grid-column: 1 / -1; }
 
+/* --- Vacation mode: per-project mute controls (SPEC.md) --- */
+.mute-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  margin-top: 0.5rem;
+  border-top: 1px dashed var(--border);
+}
+.mute-status {
+  font-size: 0.82rem;
+  color: var(--fg-muted);
+  margin-right: 0.25rem;
+}
+.mute-status.mute-status-active { color: var(--yellow); font-weight: 600; }
+.mute-row button {
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.3rem 0.65rem;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+.mute-date-input {
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.82rem;
+}
+
 .settings-form {
   display: flex;
   flex-direction: column;

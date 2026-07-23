@@ -8,6 +8,7 @@ reactions: none
 fixed_reactions: []
 voice_attachments: true   # audio attachments are downloaded to ~/.quietdesk/media/
 read_cursor: true         # PATCH /me/messages/{id} {"isRead": true} is a true per-message flag
+identity: true            # GET /me resolves the mailbox's own address (see whoami())
 platforms:
   - macos
   - windows

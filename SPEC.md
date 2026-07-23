@@ -334,6 +334,70 @@ row per task over time — `session_id` is the primary key, with an `active`
 flag and a partial unique index enforcing at most one active session per
 task.
 
+### 7.3 Vacation mode (per-project mute + conservative auto-close)
+
+Two independent mechanisms, both scoped to a *muted project*, never a
+general-purpose behavior:
+
+1. **Mute** — `projects.muted_until` (ISO 8601 UTC, NULL = not muted;
+   migration 0013). Set from Settings → Projects: quick presets ("1
+   week"/"2 weeks") or an explicit date, plus an "Unmute now" action to
+   clear it early. A date rather than a bare toggle, so it expires on its
+   own instead of relying on remembering to turn it back off.
+   - **Notification gating**: while a task's project is muted (`muted_until`
+     strictly in the future), its routine notification-worthy signal
+     (§8's urgency-threshold/prod-always-notifies check) is suppressed
+     regardless of urgency — *unless* `requires_user_decision` (below) is
+     true on the task's latest classification, which always still
+     surfaces. Muting suppresses routine noise, never "someone is asking
+     you directly." `GET /events`'s per-task signature carries `muted` and
+     `requires_user_decision` so this decision can be made client-side
+     from live data (`app.js`'s `maybeNotify`).
+2. **Conservative classifier-driven auto-close** — two new fields on the
+   classifier's structured output (`models.Classification`), fed by a
+   deterministic addressing/authorship context block
+   (`classify/prompts.py`'s `_build_addressing_context`, built from the
+   `messages.mentions_me`/`messages.from_me` columns collectors compute —
+   never inferred by the LLM) so the judgment is grounded in real signals,
+   not guessed from prose alone:
+   - `resolved_by_other`: the thread's most recent activity indicates the
+     matter was already resolved/handled by someone OTHER than the local
+     user (explicit resolution language — "fixed", "done", "closing this",
+     "all set" — said by someone who isn't the user).
+   - `requires_user_decision`: someone explicitly asked the LOCAL USER
+     PERSONALLY (by name/@mention, or in a 1:1 DM/direct email) to decide,
+     confirm, approve, or verify something. **Hard override**: if both
+     could apply, `requires_user_decision=true` wins and the task is held,
+     visibly, for after the user returns — it is NEVER auto-closed no
+     matter how "resolved" the thread otherwise looks.
+
+   A task is auto-closed (`main._maybe_auto_close_task`, run at the end of
+   every (re)classification in the daemon's ingest→classify→task pipeline)
+   only when **all** of: `resolved_by_other=true`, AND
+   `requires_user_decision=false`, AND the task's assigned project is
+   currently muted. A task with no project, or an unmuted one, is never
+   auto-closed by this path — auto-close exists only to keep vacation mode
+   from letting tasks pile up untouched, it is not a general "the model
+   thinks this is done" feature.
+
+   Auto-close is a clearly separate write path from the user's own
+   manual done (`service.move_to_done`): `service.auto_close_task` always
+   stamps `tasks.auto_closed_reason`/`auto_closed_at` (both NULL for a
+   manual close) alongside `status='done'` — a visible, reversible audit
+   trail rather than a silent status flip. `service.reopen_task` moves a
+   task back to `status='open'` and unconditionally clears both columns,
+   regardless of how it was closed, so a manually-reopened auto-closed
+   task never retains a stale trail.
+
+   **Surfacing** (impossible to miss, per this project's "nothing changes
+   silently" principle): the task view shows an "Auto-closed: `<reason>`"
+   banner with a one-click Reopen whenever `auto_closed_reason` is set.
+   Since the Inbox (`GET /api/tasks`) only ever lists `status='open'`
+   tasks, an auto-closed task would otherwise require already knowing its
+   id — Settings → Projects also lists every auto-closed task
+   (`GET /api/tasks/auto_closed`) with its reason and a Reopen action, as
+   the discovery surface.
+
 ## 8. Web UI (FastAPI + vanilla JS/CSS + SSE)
 
 No frontend framework, no build step. Responsive from day one (usable on a
@@ -393,18 +457,23 @@ client-side, no reload):
 
 **Settings** (`static/settings.html`/`settings.js`, its own page, linked
 from Scene 1): **Sources** (enable/disable, per-source default claude_mode
-and default project), **Projects** (CRUD — name/path/description/hints),
+and default project), **Projects** (CRUD — name/path/description/hints —
+plus vacation-mode mute controls and the auto-closed-tasks list, §7.3),
 **Notifications** (urgency threshold, prod-always-notifies), backed by
 `GET/PATCH /api/sources`, `GET/POST/PATCH/DELETE /api/projects`,
-`GET/PATCH /api/config`. A per-source OAuth/device-code connect flow and a
-classifier/router **Prompt inspector** (§6) are designed but not yet built.
+`POST /api/projects/{id}/mute`/`unmute`, `GET /api/tasks/auto_closed`,
+`POST /api/tasks/{id}/reopen`, `GET/PATCH /api/config`. A per-source
+OAuth/device-code connect flow and a classifier/router **Prompt inspector**
+(§6) are designed but not yet built.
 
 **Notifications:** desktop toast via the browser Notification API (works
 identically on macOS/Windows/Linux) **only** for what actually needs
 attention — default threshold: `urgency=3`, or `category in
 {incident, action_required}` with `environment=prod`; also fired the
 moment a reclassification *raises* a thread to that threshold. Everything
-else updates the sidebar/tab-title badge silently. A menu-bar/tray icon
+else updates the sidebar/tab-title badge silently. Vacation mode (§7.3)
+suppresses this for a muted project's tasks regardless of urgency, unless
+the task's `requires_user_decision` is true. A menu-bar/tray icon
 (`pystray`, cross-platform) is a v2 nice-to-have — toasts cover most of the
 need.
 

@@ -86,15 +86,19 @@ from quietdesk.service import (
     dismiss_related_suggestion,
     draft_reply,
     get_setting,
+    list_auto_closed_tasks,
     list_projects,
     list_related_tasks,
     merge_tasks,
     move_to_done,
+    mute_project,
     remove_reaction,
+    reopen_task,
     resolve_project_for_thread,
     set_claude_mode,
     set_setting,
     set_task_project,
+    unmute_project,
     update_project,
 )
 from quietdesk.storage import connect
@@ -253,6 +257,17 @@ class UpdateProjectRequest(BaseModel):
 
 class SetTaskProjectRequest(BaseModel):
     project_id: str | None = None
+
+
+class MuteProjectRequest(BaseModel):
+    muted_until: str
+    """ISO 8601 UTC timestamp (vacation mode, SPEC.md) -- the client computes
+    this from a quick preset ("1 week"/"2 weeks") or an explicit date/time
+    picker; a dedicated action rather than folding `muted_until` into
+    `UpdateProjectRequest`'s generic PATCH, since "not provided" (leave
+    unchanged) and "clear the mute" both need to be expressible and a plain
+    optional nullable field can't distinguish them -- see the paired
+    `POST .../unmute` for the explicit-clear action."""
 
 
 class UpdateSourceRequest(BaseModel):
@@ -478,6 +493,20 @@ def create_app(
     @app.get("/api/tasks")
     async def list_tasks(db: aiosqlite.Connection = Depends(get_db)) -> list[dict[str, Any]]:
         return await _fetch_open_tasks(db)
+
+    @app.get("/api/tasks/auto_closed")
+    async def get_auto_closed_tasks(db: aiosqlite.Connection = Depends(get_db)) -> list[dict[str, Any]]:
+        """Vacation mode's safety-net view (SPEC.md): every task the
+        auto-close pipeline ever touched, regardless of whether it's still
+        closed -- surfaced in Settings since `GET /api/tasks` (the Inbox
+        list) only ever shows `status='open'` tasks, so an auto-closed task
+        would otherwise be invisible without this.
+
+        MUST be registered before `GET /api/tasks/{task_id}` below --
+        Starlette matches routes in registration order, and `{task_id}`
+        would otherwise greedily match the literal path `auto_closed` as a
+        task id."""
+        return await list_auto_closed_tasks(db)
 
     @app.get("/api/tasks/{task_id}")
     async def get_task(task_id: str, db: aiosqlite.Connection = Depends(get_db)) -> dict[str, Any]:
@@ -710,6 +739,22 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"status": "done"}
 
+    @app.post("/api/tasks/{task_id}/reopen")
+    async def reopen_task_endpoint(
+        task_id: str, db: aiosqlite.Connection = Depends(get_db)
+    ) -> dict[str, Any]:
+        """Moves a task back to `status='open'`, unconditionally clearing
+        `auto_closed_reason`/`auto_closed_at` (CLAUDE.md: a reopened task
+        must never retain a stale auto-close audit trail) -- this is the
+        Reopen action behind the task-view's "Auto-closed: <reason>" badge
+        and the Settings auto-closed-tasks list (SPEC.md's vacation-mode
+        section)."""
+        try:
+            await reopen_task(db, task_id)
+        except ServiceError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "open"}
+
     # --- projects (SPEC.md §7.x: a Claude session's real cwd) ------------------
 
     @app.get("/api/projects")
@@ -746,6 +791,33 @@ def create_app(
     ) -> dict[str, Any]:
         try:
             await delete_project(db, project_id)
+        except ServiceError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "ok"}
+
+    @app.post("/api/projects/{project_id}/mute")
+    async def mute_project_endpoint(
+        project_id: str, body: MuteProjectRequest, db: aiosqlite.Connection = Depends(get_db)
+    ) -> dict[str, Any]:
+        """Vacation mode (SPEC.md): mutes this project's notification-
+        worthiness until `body.muted_until`, and is the gate
+        `main._maybe_auto_close_task` checks before ever auto-closing one
+        of this project's tasks. A dedicated action, not folded into
+        `PATCH /api/projects/{id}` -- see `MuteProjectRequest`."""
+        try:
+            await mute_project(db, project_id, body.muted_until)
+        except ServiceError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "ok", "muted_until": body.muted_until}
+
+    @app.post("/api/projects/{project_id}/unmute")
+    async def unmute_project_endpoint(
+        project_id: str, db: aiosqlite.Connection = Depends(get_db)
+    ) -> dict[str, Any]:
+        """"Unmute now" -- clears the mute early rather than waiting for
+        `muted_until` to pass on its own."""
+        try:
+            await unmute_project(db, project_id)
         except ServiceError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"status": "ok"}
@@ -1462,6 +1534,14 @@ def _now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def _parse_ts(value: str) -> datetime:
+    """Mirrors `main._parse_ts` -- this module doesn't import from main.py
+    (see `_BUILTIN_COLLECTORS_DIR`'s comment on the same rationale: the web
+    layer must not depend on the daemon entry point)."""
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+
+
 async def _record_reaction_use(db: aiosqlite.Connection, emoji: str) -> None:
     """Bumps `reaction_uses.use_count` for `emoji` (migration 0009), so the
     frequent-reactions picker (SPEC.md §8) can rank by actual usage. A tiny
@@ -1634,6 +1714,9 @@ def _task_to_json(
         "project_source": row["project_source"],
         "project_name": project_name,
         "snippet": snippet,
+        "requires_user_decision": bool(row["requires_user_decision"]),
+        "auto_closed_reason": row["auto_closed_reason"],
+        "auto_closed_at": row["auto_closed_at"],
     }
 
 
@@ -1708,26 +1791,42 @@ async def _fetch_open_tasks(db: aiosqlite.Connection) -> list[dict[str, Any]]:
 
 
 async def _task_signatures(db: aiosqlite.Connection) -> dict[str, dict[str, Any]]:
+    """Per-open-task signature for the `/events` SSE poll, plus everything
+    the client needs to decide notification-worthiness (`app.js`'s
+    `crossesUrgencyThreshold`/`maybeNotify`) -- including vacation-mode
+    muting (SPEC.md's vacation-mode section): `muted` is true only when the
+    task's assigned project has a `muted_until` strictly in the future,
+    and `requires_user_decision` carries the task's latest classification
+    signal (migration 0014) so the client can still notify on a task that
+    explicitly needs the user's own input EVEN while its project is muted
+    -- muting suppresses routine noise, never "someone is asking you
+    directly"."""
     rows = await (
         await db.execute(
-            "SELECT id, updated_at, urgency, importance, environment, category "
-            "FROM tasks WHERE status = 'open'"
+            "SELECT t.id, t.updated_at, t.urgency, t.importance, t.environment, t.category, "
+            "t.requires_user_decision, p.muted_until "
+            "FROM tasks t LEFT JOIN projects p ON p.id = t.project_id "
+            "WHERE t.status = 'open'"
         )
     ).fetchall()
     tasks = [dict(r) for r in rows]
     task_ids = [t["id"] for t in tasks]
     new_counts = await _new_counts_for_tasks(db, task_ids)
+    now = datetime.now(UTC)
     result: dict[str, dict[str, Any]] = {}
     for t in tasks:
         nc = new_counts.get(t["id"], 0)
+        muted = t["muted_until"] is not None and _parse_ts(t["muted_until"]) > now
         result[t["id"]] = {
-            "sig": (t["updated_at"], nc, t["urgency"], t["environment"], t["category"]),
+            "sig": (t["updated_at"], nc, t["urgency"], t["environment"], t["category"], muted),
             "notify": {
                 "urgency": t["urgency"],
                 "importance": t["importance"],
                 "environment": t["environment"],
                 "category": t["category"],
                 "new_count": nc,
+                "muted": muted,
+                "requires_user_decision": bool(t["requires_user_decision"]),
             },
         }
     return result

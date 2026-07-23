@@ -60,6 +60,20 @@ class DummyCollector:
         ]
 
 
+class ConnAwareCollector:
+    """Used to prove instantiate_collector passes a live `conn` through only
+    when the constructor actually declares one (see loader.py's docstring)."""
+
+    def __init__(self, greeting: str, conn=None):
+        self.source_id = "conn-aware:test"
+        self.greeting = greeting
+        self.conn = conn
+        self.manifest = PluginManifest(name="conn-aware", version="0.1.0", protocol_version="1.0")
+
+    async def poll(self):
+        return []
+
+
 class NeedsRequiredArgCollector:
     """Used to prove instantiate_collector raises a clear, specific error
     when config_json doesn't match the constructor -- never silently skips."""
@@ -176,6 +190,42 @@ async def test_instantiate_collector_against_temp_dir_fixture(dummy_plugin_dir):
     messages = await collector.poll()
     assert len(messages) == 1
     assert messages[0].text == "hello from the fixture plugin"
+
+
+def test_instantiate_collector_passes_conn_when_constructor_declares_it(dummy_plugin_dir):
+    _, module_path = dummy_plugin_dir
+    manifest = PluginManifest(
+        name="conn-aware",
+        version="0.1.0",
+        protocol_version="1.0",
+        collector_module=str(module_path),
+        collector_class="ConnAwareCollector",
+    )
+    source_row = {"id": "conn-aware:test", "config_json": json.dumps({"greeting": "hi"})}
+    sentinel_conn = object()
+
+    collector = instantiate_collector(manifest, source_row, conn=sentinel_conn)
+
+    assert collector.conn is sentinel_conn
+
+
+def test_instantiate_collector_omits_conn_when_constructor_lacks_it(dummy_plugin_dir):
+    """DummyCollector.__init__ has no `conn` parameter -- passing conn= to
+    instantiate_collector must not raise (and must not silently forward it
+    as an unexpected kwarg)."""
+    _, module_path = dummy_plugin_dir
+    manifest = PluginManifest(
+        name="dummy",
+        version="0.1.0",
+        protocol_version="1.0",
+        collector_module=str(module_path),
+        collector_class="DummyCollector",
+    )
+    source_row = {"id": "dummy:test", "config_json": json.dumps({"greeting": "hi"})}
+
+    collector = instantiate_collector(manifest, source_row, conn=object())
+
+    assert not hasattr(collector, "conn")
 
 
 def test_instantiate_collector_without_module_wiring_raises_clearly():

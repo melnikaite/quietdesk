@@ -38,7 +38,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from quietdesk.collectors.base import CredentialError
-from quietdesk.models import Attachment, IncomingMessage, PluginManifest, ReactionSupport
+from quietdesk.models import Attachment, IncomingMessage, MentionKind, PluginManifest, ReactionSupport, SourceIdentity
 
 PROTOCOL_VERSION = "1.0"
 DEFAULT_WINDOW = timedelta(days=2)
@@ -65,6 +65,29 @@ def normalize_subject(subject: str) -> str:
 
 def strip_message_id(value: str) -> str:
     return value.strip().strip("<>")
+
+
+def _header_addresses(header_value: str | None) -> list[str]:
+    if not header_value:
+        return []
+    return [addr.lower() for _, addr in email.utils.getaddresses([header_value]) if addr]
+
+
+def compute_mentions_me(msg: email.message.Message, mailbox_address: str) -> MentionKind:
+    """`direct` if the configured mailbox address is in `To`, `cc` if it's
+    only in `Cc`, `none` otherwise (e.g. BCC, or a mailing list the mailbox
+    subscribes to) -- same convention as mail_graph's toRecipients/
+    ccRecipients check, applied to the To/Cc headers instead."""
+    mailbox_address = mailbox_address.lower()
+    if mailbox_address in _header_addresses(msg.get("To")):
+        return MentionKind.direct
+    if mailbox_address in _header_addresses(msg.get("Cc")):
+        return MentionKind.cc
+    return MentionKind.none
+
+
+def compute_from_me(from_address: str, mailbox_address: str) -> bool:
+    return bool(from_address) and from_address.lower() == mailbox_address.lower()
 
 
 class GmailImapCollector:
@@ -117,8 +140,16 @@ class GmailImapCollector:
             fixed_reactions=[],
             voice_attachments=True,
             read_cursor=True,
+            identity=True,
             platforms=["macos", "windows", "linux"],
         )
+
+    async def whoami(self) -> SourceIdentity:
+        """No live "whoami" API for IMAP -- the account's own address is
+        already this collector's configured `username`, so this is a plain
+        local return, no network round-trip (unlike mail_graph/teams' `/me`
+        call)."""
+        return SourceIdentity(external_id=self.username, display_name=None, handles=[self.username])
 
     def _connect(self) -> imaplib.IMAP4_SSL:
         if self._injected_connection is not None:
@@ -208,6 +239,8 @@ class GmailImapCollector:
             reply_to_external_id=in_reply_to,
             attachments=attachments,
             reactions=[],  # ReactionSupport.none
+            mentions_me=compute_mentions_me(msg, self.username),
+            from_me=compute_from_me(addr or "", self.username),
             raw={"headers": dict(msg.items())},
         )
 

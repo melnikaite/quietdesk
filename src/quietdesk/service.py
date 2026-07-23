@@ -66,6 +66,9 @@ def _task_to_dict(row: aiosqlite.Row) -> dict[str, Any]:
         "claude_mode_source": row["claude_mode_source"],
         "project_id": row["project_id"],
         "project_source": row["project_source"],
+        "requires_user_decision": bool(row["requires_user_decision"]),
+        "auto_closed_reason": row["auto_closed_reason"],
+        "auto_closed_at": row["auto_closed_at"],
     }
 
 
@@ -77,6 +80,7 @@ def _project_to_dict(row: aiosqlite.Row) -> dict[str, Any]:
         "description": row["description"],
         "hints": json.loads(row["hints_json"]),
         "created_at": row["created_at"],
+        "muted_until": row["muted_until"],
     }
 
 
@@ -628,6 +632,72 @@ async def move_to_done(conn: aiosqlite.Connection, task_id: str) -> None:
     await conn.commit()
 
 
+async def auto_close_task(conn: aiosqlite.Connection, task_id: str, reason: str) -> None:
+    """Vacation-mode conservative auto-close (CLAUDE.md, migration 0013) --
+    a deliberately SEPARATE code path from `move_to_done`'s manual close, so
+    the two are never conflated: this one always stamps
+    `auto_closed_reason`/`auto_closed_at` alongside `status='done'`, giving
+    the UI a visible, reversible trail ("Auto-closed: <reason>" + Reopen,
+    see `reopen_task`) instead of a task silently disappearing while the
+    user is away. Callers (see `main._maybe_auto_close_task`) are
+    responsible for the actual auto-close *decision* -- this function only
+    ever performs the write once that decision has already been made."""
+    now = _now()
+    result = await conn.execute(
+        "UPDATE tasks SET status = 'done', auto_closed_reason = ?, auto_closed_at = ?, "
+        "updated_at = ? WHERE id = ?",
+        (reason, now, now, task_id),
+    )
+    if result.rowcount == 0:
+        raise ServiceError(f"task {task_id!r} not found")
+    await conn.commit()
+
+
+async def reopen_task(conn: aiosqlite.Connection, task_id: str) -> None:
+    """Moves a task back to `status='open'` and ALWAYS clears the auto-close
+    audit trail (`auto_closed_reason`/`auto_closed_at`), regardless of how
+    the task was closed -- a manually reopened auto-closed task must never
+    retain a stale audit trail (CLAUDE.md)."""
+    result = await conn.execute(
+        "UPDATE tasks SET status = 'open', auto_closed_reason = NULL, auto_closed_at = NULL, "
+        "updated_at = ? WHERE id = ?",
+        (_now(), task_id),
+    )
+    if result.rowcount == 0:
+        raise ServiceError(f"task {task_id!r} not found")
+    await conn.commit()
+
+
+async def list_auto_closed_tasks(conn: aiosqlite.Connection) -> list[dict[str, Any]]:
+    """Tasks the vacation-mode auto-close ever touched (`auto_closed_reason
+    IS NOT NULL`), most recently closed first -- regardless of current
+    status, so a task the user already reopened by hand still shows up here
+    as long as it's still marked `status='done'` again since (an already
+    reopened task has these columns cleared, see `reopen_task`, and drops
+    out naturally). Surfaces in Settings (SPEC.md's vacation-mode section)
+    as the safety-net view for a task that was never opened via the normal
+    Inbox (which only ever lists `status='open'` tasks, per
+    `web.app._fetch_open_tasks`)."""
+    rows = await (
+        await conn.execute(
+            "SELECT t.*, p.name AS project_name FROM tasks t "
+            "LEFT JOIN projects p ON p.id = t.project_id "
+            "WHERE t.auto_closed_reason IS NOT NULL "
+            "ORDER BY t.auto_closed_at DESC"
+        )
+    ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "title": r["title"],
+            "auto_closed_reason": r["auto_closed_reason"],
+            "auto_closed_at": r["auto_closed_at"],
+            "project_name": r["project_name"],
+        }
+        for r in rows
+    ]
+
+
 async def add_manual_item(conn: aiosqlite.Connection, title: str, notes: str = "") -> str:
     """Create a task not tied to any thread. Defaults to a neutral
     2/2/unknown/fyi priority (no urgency signal exists yet for a manually
@@ -802,6 +872,35 @@ async def delete_project(conn: aiosqlite.Connection, project_id: str) -> None:
     delete onto tasks) before removing the project row."""
     await conn.execute("UPDATE tasks SET project_id = NULL WHERE project_id = ?", (project_id,))
     result = await conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+    if result.rowcount == 0:
+        raise ServiceError(f"project {project_id!r} not found")
+    await conn.commit()
+
+
+async def mute_project(conn: aiosqlite.Connection, project_id: str, muted_until: str) -> None:
+    """Vacation mode (CLAUDE.md, migration 0013): mutes notification-
+    worthiness for this project's tasks until `muted_until` (an ISO 8601 UTC
+    timestamp, as produced by the client's date-picker/quick-preset choice
+    -- see `POST /api/projects/{id}/mute`) and, separately, is the gate
+    `main._maybe_auto_close_task` checks before ever auto-closing a task. A
+    dedicated action (not folded into `update_project`'s generic PATCH)
+    because muting is a distinct decision from editing a project's
+    name/path/hints, not just another field."""
+    result = await conn.execute(
+        "UPDATE projects SET muted_until = ? WHERE id = ?", (muted_until, project_id)
+    )
+    if result.rowcount == 0:
+        raise ServiceError(f"project {project_id!r} not found")
+    await conn.commit()
+
+
+async def unmute_project(conn: aiosqlite.Connection, project_id: str) -> None:
+    """Clears a project's mute early ("Unmute now") -- sets `muted_until`
+    back to NULL rather than to some past timestamp, so it reads the exact
+    same as "never muted"."""
+    result = await conn.execute(
+        "UPDATE projects SET muted_until = NULL WHERE id = ?", (project_id,)
+    )
     if result.rowcount == 0:
         raise ServiceError(f"project {project_id!r} not found")
     await conn.commit()
