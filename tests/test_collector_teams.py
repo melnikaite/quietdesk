@@ -134,7 +134,7 @@ async def test_poll_maps_channel_message_with_reply(monkeypatch, tmp_path):
                 "replyToId": None,
                 "chatId": None,
                 "channelIdentity": {"teamId": "team-1", "channelId": "19:chan1@thread.tacv2"},
-                "createdDateTime": "2026-07-17T09:00:00Z",
+                "createdDateTime": _recent_iso(10),
                 "lastEditedDateTime": None,
                 "webUrl": "https://teams.microsoft.com/l/message/root",
                 "from": {
@@ -151,7 +151,7 @@ async def test_poll_maps_channel_message_with_reply(monkeypatch, tmp_path):
                 "replyToId": "root-msg",
                 "chatId": None,
                 "channelIdentity": {"teamId": "team-1", "channelId": "19:chan1@thread.tacv2"},
-                "createdDateTime": "2026-07-17T09:05:00Z",
+                "createdDateTime": _recent_iso(5),
                 "lastEditedDateTime": None,
                 "webUrl": "https://teams.microsoft.com/l/message/reply",
                 "from": {
