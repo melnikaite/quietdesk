@@ -30,9 +30,18 @@ access is via Tailscale, not application-level auth.
   dynamically with a manifest declaring capabilities (e.g. reaction support:
   `any` / `fixed_set` / `none`). Built-in collectors load through the same
   mechanism as user-added ones.
-- **Public repo: English only** in code, comments, docs, UI strings, commit
-  messages. Never commit secrets — real config/tokens live in
-  `~/.quietdesk/`, only `config.example.yaml` (placeholders) is tracked.
+- **English for the code, any language for the content.** Code, comments,
+  tests, docs, commit messages and prompt instructions are English. Content
+  is not: messages collected from integrations, drafted replies, thread
+  titles and summaries stay in whatever language the conversation is in —
+  the app is meant to be usable in any language, so nothing in the pipeline
+  may translate a user's content into English (see
+  `classify/prompts.py`'s language rules). Sample non-English strings inside
+  a prompt are content, not instructions: the examples that teach the model
+  to preserve a thread's language cannot themselves be English, and are
+  deliberately not. UI strings may be localized. Never commit secrets —
+  real config/tokens live in `~/.quietdesk/`, only `config.example.yaml`
+  (placeholders) is tracked.
 
 ## Delegation
 
