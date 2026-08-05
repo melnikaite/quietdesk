@@ -5,7 +5,7 @@ wired in main.py's daemon poll loop via `config.daemon.self_review_interval_seco
 Looks for a pattern across recent manual corrections (priority raises,
 claude_mode changes) and proposes candidate `prompt_components` additions.
 Exactly like every other self-learning surface in this codebase (the router,
-the project suggester, few-shot from corrections): Gemma only ever
+the project suggester, few-shot from corrections): the local model only ever
 *proposes* -- it never inserts into `prompt_components` itself. A human (or
 whatever's driving the UI/MCP client) reviews the proposals and explicitly
 approves each one via `POST /api/prompt_components`.
@@ -74,8 +74,8 @@ async def review_corrections(
     llm_client: LLMClient, config: AppConfig, conn: aiosqlite.Connection
 ) -> list[dict[str, Any]]:
     """Fetch the most recent `priority`/`claude_mode` corrections and ask
-    Gemma to propose `prompt_components` additions for genuine multi-
-    instance patterns.
+    the local model to propose `prompt_components` additions for genuine
+    multi-instance patterns.
 
     Never applies anything -- returns proposals of the shape
     `{"prompt_name", "kind", "content", "reasoning", "based_on_correction_ids"}`

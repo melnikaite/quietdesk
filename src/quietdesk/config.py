@@ -24,11 +24,18 @@ class ServerConfig(BaseModel):
 
 class LLMConfig(BaseModel):
     base_url: str = "http://127.0.0.1:1240/v1"
-    model: str = "gemma-4-e4b-it-qat-q4_0"
+    model: str = "qwen3-vl-8b-instruct"
     reasoning_effort: str = "none"
-    """Mandatory stability-kit setting for this local model — "low" doesn't
-    help and anything else burns the token budget on thinking. See
-    ~/.claude/new-project-conventions.md."""
+    """Part of the "stability kit" described in classify/llm_client.py -- see
+    ~/.claude/new-project-conventions.md. Was mandatory for the original
+    model, Gemma ("low" didn't help and anything higher burned the
+    completion budget on hidden thinking). The project has since switched to
+    qwen3-vl-8b-instruct, which has no thinking mode, so this is now a
+    no-op for it -- across 42 live calls on qwen, the empty-`content`
+    fallback to `reasoning_content` (also in llm_client.py) never triggered
+    once, consistent with there being no hidden thinking to leak into that
+    field. Kept anyway: it costs nothing, stays harmless, and guards against
+    the same failure mode resurfacing on a future model swap."""
     api_key: SecretStr | None = None
     """SPEC.md §4: `base_url` need not be local -- any OpenAI-compatible
     endpoint works (a hosted provider, a shared team instance). When set,
@@ -37,17 +44,38 @@ class LLMConfig(BaseModel):
     the header entirely. `SecretStr` so a stray `repr(config)`/log line
     never leaks it. Set via `QUIETDESK_LLM__API_KEY` -- never write a real
     key into config.yaml/config.example.yaml (the latter is committed)."""
+    timeout_seconds: float = 180.0
+    """Whole-request HTTP timeout for calls to the local model (see
+    classify/llm_client.py) -- this covers the *entire* request including
+    server-side queue wait while LocalAI serializes behind another
+    in-flight request, not just model generation time. LocalAI has no
+    `parallel_requests` configured for this model, so an interactive call
+    (router / local_query / compose) can end up queued behind whatever the
+    daemon or any other process already has in flight; that queueing wait,
+    not generation time, is why this needs headroom. Measured against the
+    live server after switching from gemma to `qwen3-vl-8b-instruct`: 1.9x
+    slower in aggregate, 2.7x slower on prose-generation paths specifically,
+    with the single worst observed call at 26s (comfortably inside even the
+    old 120s on generation time alone); classification itself is unaffected
+    at ~1.0x since it only emits ~70 tokens of JSON. The default is raised
+    to 180s from the old 120s for queueing headroom, not because generation
+    itself got that much slower."""
 
 
 class ClassificationConfig(BaseModel):
     char_budget: int = 12_000
     """SPEC.md §4.4: default pending the stream-B benchmark at 2.5k/10k/30k.
     Head+tail truncation only kicks in above this budget; most threads fit
-    whole given the model's actual 131072-token context."""
+    whole. `qwen3-vl-8b-instruct`'s context window is 32768 tokens (down from
+    the previous model's 131072) -- measured against the live server, the
+    realistic worst case (a 200-message thread truncated to this budget,
+    plus a 40-client clients.yaml and 30 few-shot examples) comes to 6433
+    tokens in English / 7805 tokens in Cyrillic, i.e. ~20-24% of the window,
+    so 12000 chars stays a safe default even on the smaller model."""
     repair_attempts: int = 2
     clients_yaml_path: Path | None = None
-    """SPEC.md §4.3: a static client->environment mapping fed to Gemma as
-    context on every classification call (see SPEC.md §4 point 3 for the
+    """SPEC.md §4.3: a static client->environment mapping fed to the local
+    model as context on every classification call (see SPEC.md §4 point 3 for the
     intended shape). Not a strictly-parsed schema -- just a text blob read
     verbatim and appended to the prompt. `None` (the default) or a
     nonexistent path both resolve to an empty string, never an error --

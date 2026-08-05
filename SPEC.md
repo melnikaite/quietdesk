@@ -8,7 +8,7 @@ dev/runtime, Windows/Linux supported), single user, local-first.
 
 A single entry point for work communications: a daemon collects messages
 from Slack, Telegram, Microsoft Graph mail, Gmail (Teams later), a local LLM
-(Gemma, via an OpenAI-compatible endpoint) classifies and groups them into
+(via an OpenAI-compatible endpoint) classifies and groups them into
 prioritized tasks, and a custom web UI on top of the Claude Agent SDK runs a
 dedicated Claude session per task with full thread context.
 
@@ -30,9 +30,9 @@ Core principles:
 ```
 ┌─────────────┐   ┌──────────────┐   ┌───────────────────┐
 │ Collectors  │──▶│ SQLite       │──▶│ Classifier +       │
-│ (plugins)   │   │ threads,     │   │ Router (Gemma via  │
-│ Slack/TG/   │   │ messages,    │   │ LocalAI, OpenAI-   │
-│ Mail(x2)/   │   │ tasks,       │   │ compatible)        │
+│ (plugins)   │   │ threads,     │   │ Router (local model│
+│ Slack/TG/   │   │ messages,    │   │ via LocalAI,       │
+│ Mail(x2)/   │   │ tasks,       │   │ OpenAI-compatible) │
 │ Teams (v2)  │   │ reactions    │   └───────────────────┘
 └─────────────┘   └──────┬───────┘
                          │
@@ -108,7 +108,7 @@ Notes:
   2. macOS Accessibility API (`AXUIElement`) — reads the app's text tree
      directly, no LLM needed. macOS-only; ships as a platform-specific
      plugin.
-  3. Gemma vision on a screenshot of the relevant region, when the
+  3. The local model's vision capability on a screenshot of the relevant region, when the
      accessibility tree is opaque (common in some Electron apps).
   4. Playwright against a persisted browser profile — cross-platform,
      deterministic DOM scraping, used for Teams Web if Graph consent stalls.
@@ -118,8 +118,8 @@ Notes:
 
 1. Collectors write raw messages to SQLite (`messages`), linked into
    `threads` by channel/chat/mail thread headers.
-2. The classifier sends new/updated threads to Gemma (LocalAI, OpenAI-compatible,
-   `http://127.0.0.1:1240/v1`, model `gemma-4-e4b-it-qat-q4_0`) for
+2. The classifier sends new/updated threads to the local model (LocalAI, OpenAI-compatible,
+   `http://127.0.0.1:1240/v1`, model `qwen3-vl-8b-instruct`) for
    **structured JSON output**. `llm.base_url` is not required to be local —
    any OpenAI-compatible endpoint works (a hosted inference provider, a
    teammate's shared LocalAI instance, etc). An authenticated remote
@@ -138,17 +138,23 @@ Notes:
    - `clients_affected: list[str]`
    - `environment: demo | prod | unknown`
    - `category`: question / incident / fyi / action_required / spam
-3. Client→environment mapping is a static `clients.yaml` given to Gemma as
-   context.
+3. Client→environment mapping is a static `clients.yaml` given to the local
+   model as context.
 4. **Context budget**: the model's local context window is confirmed at
-   131072 tokens (`~/.localai/models/gemma-4-e4b-it-qat-q4_0.yaml`), so most
-   threads fit whole. Default classification budget is **~10–15k
-   characters** (configurable) — head+tail truncation (thread subject/first
-   messages + most recent messages) is a *fallback* for outsized threads,
-   not the default path, because a small quantized model's attention quality
-   degrades well before its context limit is hit. A rolling per-thread
-   `summary` (regenerated incrementally as new messages arrive) is
-   maintained for long threads and fed alongside the recent tail.
+   32768 tokens (`~/.localai/models/qwen3-vl-8b-instruct.yaml`) — down from
+   131072 on the previous model, so the margin is tighter but still ample.
+   Default classification budget is **~10–15k characters** (configurable) —
+   head+tail truncation (thread subject/first messages + most recent
+   messages) is a *fallback* for outsized threads, not the default path,
+   because a small quantized model's attention quality degrades well before
+   its context limit is hit. Measured against the live server, the realistic
+   worst case (a 200-message thread truncated to the 12000-character budget,
+   plus a 40-client clients.yaml and 30 few-shot examples) comes to 6433
+   tokens in English / 7805 tokens in Cyrillic — ~20–24% of the 32768-token
+   window — so head+tail truncation stays a fallback, not something the
+   default path needs to lean on. A rolling per-thread `summary`
+   (regenerated incrementally as new messages arrive) is maintained for long
+   threads and fed alongside the recent tail.
    Stream B benchmarks actual classification stability at 2.5k/10k/30k
    character budgets before the default is locked in.
 5. **Grouping (MVP): one thread = one task.** Automatic cross-channel thread
@@ -164,7 +170,7 @@ Notes:
    reclassification trigger too — e.g. a 👍 on my last reply is treated as a
    possible confirmation signal, surfaced as a suggestion ("mark done?") in
    the UI, never an automatic status change.
-8. `[!]` Gemma's JSON is sometimes invalid — mandatory repair loop (retry
+8. `[!]` The local model's JSON is sometimes invalid — mandatory repair loop (retry
    with the validation error included, up to 2 attempts), falling back to
    `category=unknown, urgency=2` (a safe middle, not a silent drop) with a
    counted failure metric.
@@ -204,19 +210,19 @@ correlation, point 9 above), `tasks`, `task_threads` (m:n), `sessions`
 ## 5. Input routing (chat vs. reply vs. quick question)
 
 One chat input per task, but three distinct destinations, decided by a
-Gemma-based **router**, itself just another classification call:
+local-model-based **router**, itself just another classification call:
 
 1. **`agent_task`** (default when the router is unsure): a turn in the
    task's Claude session. Anything requiring multi-step reasoning, tools,
    or file access always lands here.
-2. **`reply`**: Gemma drafts a reply in the thread's voice → an outbox
+2. **`reply`**: the local model drafts a reply in the thread's voice → an outbox
    preview card (destination, editable text, Send/Cancel). Nothing is sent
    without an explicit click — this holds even when the request came in as
    a voice message (§9) or a slash command.
 3. **`local_query`**: a question about the wrapper's own data — thread
    summary, who said what, expected actions, why a priority was set,
    translation, filtered task lists, a short draft. Answered instantly by
-   Gemma from SQLite content, rendered visually distinct from a Claude turn,
+   the local model from SQLite content, rendered visually distinct from a Claude turn,
    and never added to the Claude session's context.
 
 Explicit override prefixes: `/g` forces `local_query`, `/r` forces `reply`.
@@ -235,7 +241,7 @@ to `corrections` and feeds the router's few-shot examples (§6).
   Y are always bumped to 🔴") applied as a correction on top of the LLM
   verdict.
 - **Prompt transparency (required, not optional)**: a Settings → Prompt page
-  shows the assembled prompt exactly as sent to Gemma. Every
+  shows the assembled prompt exactly as sent to the local model. Every
   automatically-added component (a few-shot example, a prior) is its own
   row, linked to the correction that produced it, with a toggle to disable
   it and a delete action. Prompt versions are stored and one-click
@@ -306,13 +312,13 @@ Not everything should reach the cloud. Every task has a `claude_mode`:
 `on_demand` (the global default — a session exists only once the user has
 explicitly written to the task; also avoids a session per FYI thread), or
 `private` (task content **never** reaches Claude; classification, the
-mirror, reactions, and reply drafts still work via local Gemma and the
+mirror, reactions, and reply drafts still work via the local model and the
 source APIs only).
 
 - Defaults come from `sources.default_claude_mode`, overridable per contact
   (`contacts.claude_mode_override`) — e.g. a personal Telegram chat can be
   `private` regardless of the source's own default.
-- Gemma may only ever *suggest* a mode change (mirroring the related-tasks
+- The local model may only ever *suggest* a mode change (mirroring the related-tasks
   and project-suggestion patterns) — it never decides privacy on its own.
   A manual change is sticky (`claude_mode_source='manual'`) and logged as a
   correction, exactly like priority.
@@ -332,7 +338,7 @@ confidence, cheapest first:
 1. **Deterministic match** — a shared `github_pr`/`gitlab_mr` ref (from
    `thread_refs`, §4 point 9) against a project's `hints.repos`, or the
    thread's source against `hints.channels`. No LLM, certain when it hits.
-2. **Gemma suggestion** — only when no deterministic match exists; proposed
+2. **Local-model suggestion** — only when no deterministic match exists; proposed
    as a dismissable chip, never auto-applied.
 3. **Manual pick** — sticky (`project_source='manual'`), logged as a
    correction.
@@ -457,7 +463,7 @@ client-side, no reload):
     reactions, deep link.
   - Claude turns and my messages to Claude: visually distinct — indented
     with a left rule, muted, a route chip (`→ Claude`/`→ reply
-    draft`/`→ Gemma`, §5) and an origin tag (`daemon`/`interactive`). The
+    draft`/`→ local model`, §5) and an origin tag (`daemon`/`interactive`). The
     rule is the whole point: anything indented never left the machine;
     anything as a plain row is the real conversation with the outside
     world.
@@ -468,7 +474,7 @@ client-side, no reload):
   - A private task's turn attempt surfaces the `requires_confirmation`
     reason as a confirm dialog inline, per §7.1 — never a silent send.
 - Single input at the bottom — the router (§5) decides where a message
-  goes; there is no separate "chat with Gemma" box.
+  goes; there is no separate "chat with the local model" box.
 
 **Settings** (`static/settings.html`/`settings.js`, its own page, linked
 from Scene 1): **Sources** (enable/disable, per-source default claude_mode
@@ -509,13 +515,13 @@ session context; the mirror shows a player plus the transcript.
   transcript (so it's clear what will actually be heard) → Send; delivered
   per the destination's capability (Telegram native voice note, Slack audio
   file upload, mail attachment).
-- *Voice as text*: transcribed, then **polished by Gemma using thread
+- *Voice as text*: transcribed, then **polished by the local model using thread
   context** (participant names, language, my usual tone from `contacts` and
   the memory layer) — not a raw STT dump — producing an editable draft in
   the preview card.
 - Voice commands ("thumbs-up his last message", "move to done", "reply that
   I'll look tomorrow") are routed the same way as typed input (§5): mapped
-  to an intent + parameters by Gemma, always surfaced as a preview/confirm
+  to an intent + parameters by the local model, always surfaced as a preview/confirm
   action, never executed silently.
 - v2+, strictly opt-in and off by default: Claude-authored text synthesized
   in the user's own cloned voice via xtts, sent as a voice note.
@@ -624,7 +630,7 @@ self-review, opt-in voice-cloned TTS.
    verify before shipping the collector.
 2. `[!]` Teams `ChannelMessage.Read.All` may need tenant admin consent —
    non-blocking for MVP (mail on the same Azure app doesn't need it).
-3. `[!]` Gemma JSON reliability — repair loop is mandatory; measure the
+3. `[!]` Local model JSON reliability — repair loop is mandatory; measure the
    actual failure rate in stream B.
 4. `[!]` Headless daemon turns must never hang on a permission prompt —
    covered by a required test: a headless turn attempting Bash gets an

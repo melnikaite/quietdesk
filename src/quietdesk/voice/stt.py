@@ -5,7 +5,8 @@ Reuses the same LocalAI instance as the classifier/router LLM calls
 transcriptions` under a different model name (`config.voice.stt_model`),
 not a separate server. Verified live against the real endpoint (see
 `tests/test_voice_stt.py`'s live smoke test): `GET {base_url}/models` lists
-both `gemma-4-e4b-it-qat-q4_0` and `whisper-large-q5_0`, and a multipart
+both the configured chat model (`qwen3-vl-8b-instruct`, previously
+`gemma-4-e4b-it-qat-q4_0`) and `whisper-large-q5_0`, and a multipart
 `POST {base_url}/audio/transcriptions` with `model=whisper-large-q5_0` and a
 short WAV file returns `{"text": "..."}` (OpenAI's Whisper response shape).
 

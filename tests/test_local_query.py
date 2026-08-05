@@ -1,7 +1,7 @@
 """Tests for `classify.local_query` (SPEC.md §5 local_query answering, and
 the §9 voice-transcript polishing helper that lives alongside it).
 
-Includes a live smoke test against the real LocalAI/Gemma server, matching
+Includes a live smoke test against the real LocalAI/local model server, matching
 the pattern in tests/test_router.py / tests/test_project_suggester.py.
 """
 
@@ -123,11 +123,11 @@ async def test_polish_voice_transcript_passes_through_empty_input_untouched():
     assert polished == ""
 
 
-# --- live smoke test against the real LocalAI/Gemma server -------------------
+# --- live smoke test against the real LocalAI/local model server ------------
 
 
 @pytest.mark.asyncio
-async def test_answer_local_query_live_against_real_gemma():
+async def test_answer_local_query_live_against_the_local_model():
     config = AppConfig()
     async with httpx.AsyncClient(timeout=httpx.Timeout(120.0)) as http_client:
         client = LLMClient(config, http_client)

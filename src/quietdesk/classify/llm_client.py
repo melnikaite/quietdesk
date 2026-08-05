@@ -1,34 +1,51 @@
-"""Async client for the local Gemma model via LocalAI's OpenAI-compatible endpoint.
+"""Async client for the local model via LocalAI's OpenAI-compatible endpoint.
 
 This bundles the "stability kit" needed to get reliable structured output out
 of a small quantized local model (hard-won knowledge from other projects
-running the same LocalAI/Gemma setup — see
-``~/.claude/new-project-conventions.md`` and SPEC.md §4.8):
+running the same LocalAI setup — see
+``~/.claude/new-project-conventions.md`` and SPEC.md §4.8). The kit was
+originally hardened against ``gemma-4-e4b-it-qat-q4_0`` and the project has
+since switched to ``qwen3-vl-8b-instruct``; each item below says which parts
+are still-relevant precautions vs. which were specific to the old model:
 
-- ``reasoning_effort: "none"`` is sent on every request. "low" doesn't help
-  this model and anything higher burns the completion budget on hidden
-  thinking instead of the actual answer.
+- ``reasoning_effort: "none"`` is sent on every request. This was mandatory
+  for Gemma ("low" didn't help and anything higher burned the completion
+  budget on hidden thinking instead of the actual answer). Qwen has no
+  thinking mode, so the setting is now a no-op rather than a fix for
+  anything — kept because it costs nothing and remains harmless, not
+  because it's still doing work.
 - If ``content`` comes back empty, some LocalAI/llama.cpp builds route the
   actual text into ``reasoning_content`` instead (an artifact of how the
-  chat template handles the "none" effort setting) — fall back to reading
-  that field.
+  chat template handles the "none" effort setting on a thinking-capable
+  model) — fall back to reading that field. This was a Gemma-era
+  workaround; since Qwen has no thinking mode, this path should never
+  trigger in practice anymore, but the fallback is deliberately left in
+  place rather than deleted — it costs nothing to keep and protects against
+  the same failure mode resurfacing on a future model swap.
 - Markdown code fences (```` ```json ... ``` ```` or ```` ``` ... ``` ````)
-  wrapping the JSON are stripped before parsing, since the model wraps JSON
-  in fences unless told very explicitly not to, and sometimes even then.
-- Chat-template control tokens (``<start_of_turn>``, ``<end_of_turn>``,
-  ``<|im_start|>``, etc) are stripped out of *input* documents before they're
-  embedded in a prompt — a real Slack/email message could legitimately
-  contain these literal strings, and left in place they can confuse the
-  local model's chat template into believing a new turn has started.
+  wrapping the JSON are stripped before parsing, since a small local model
+  tends to wrap JSON in fences unless told very explicitly not to, and
+  sometimes even then.
+- Chat-template control tokens are stripped out of *input* documents before
+  they're embedded in a prompt — a real Slack/email message could
+  legitimately contain these literal strings, and left in place they can
+  confuse the local model's chat template into believing a new turn has
+  started. The regex below strips both Gemma's turn tokens
+  (``<start_of_turn>``, ``<end_of_turn>``) and ChatML-style tokens used by
+  Qwen and others (``<|im_start|>``, ``<|im_end|>``, ``<|endoftext|>``) —
+  deliberately kept model-agnostic so a future model swap doesn't silently
+  reopen this gap.
 - ``response_format`` (OpenAI ``json_schema`` mode): manually verified
   against the live server that LocalAI's endpoint accepts this parameter
-  without error, but does **not** reliably enforce it against this model —
-  a request with a schema requiring several fields came back with only one
-  of them populated and no error raised. Structured output therefore relies
-  on prompting + the repair loop in ``classify/classifier.py``, not on this
-  parameter. ``chat()`` still forwards ``response_schema`` as a
-  best-effort ``response_format`` hint (harmless, occasionally helps on
-  other models/backends) but callers must never treat it as a guarantee.
+  without error, but does **not** reliably enforce it against the local
+  model — a request with a schema requiring several fields came back with
+  only one of them populated and no error raised (observed against
+  ``gemma-4-e4b-it-qat-q4_0``; not re-verified against ``qwen3-vl-8b-instruct``).
+  Structured output therefore relies on prompting + the repair loop in
+  ``classify/classifier.py``, not on this parameter. ``chat()`` still
+  forwards ``response_schema`` as a best-effort ``response_format`` hint
+  (harmless, occasionally helps on other models/backends) but callers must
+  never treat it as a guarantee.
 """
 
 from __future__ import annotations
@@ -45,7 +62,11 @@ from quietdesk.config import AppConfig
 # inside an untrusted input document (message text, thread title, ...) — a
 # real message could legitimately contain these literal substrings, and left
 # in place they risk being interpreted by the local model as real turn
-# boundaries rather than as quoted text.
+# boundaries rather than as quoted text. Covers both Gemma's turn tokens
+# (<start_of_turn>/<end_of_turn>) and Qwen's ChatML-style tokens
+# (<|im_start|>/<|im_end|>/<|endoftext|>) plus a couple of other common
+# special tokens (<bos>/<eos>) — kept broad and model-agnostic on purpose so
+# switching the configured model again doesn't require touching this regex.
 _CONTROL_TOKEN_RE = re.compile(
     r"<\|im_start\|>|<\|im_end\|>|<start_of_turn>|<end_of_turn>|<\|endoftext\|>|<bos>|<eos>"
 )
@@ -103,7 +124,9 @@ class LLMClient:
         self._config = config
         self._base_url = config.llm.base_url.rstrip("/")
         self._model = config.llm.model
-        self._client = http_client or httpx.AsyncClient(timeout=httpx.Timeout(120.0))
+        self._client = http_client or httpx.AsyncClient(
+            timeout=httpx.Timeout(config.llm.timeout_seconds)
+        )
         self._owns_client = http_client is None
 
     def _auth_headers(self) -> dict[str, str]:
@@ -182,6 +205,10 @@ class LLMClient:
         content = choice.get("content") or ""
         if not content.strip():
             # Some LocalAI/llama.cpp builds put the text in reasoning_content
-            # even with reasoning_effort="none" for this model.
+            # even with reasoning_effort="none", for a thinking-capable model.
+            # This was observed on gemma-4-e4b-it-qat-q4_0; qwen3-vl-8b-instruct
+            # has no thinking mode, so this path should no longer trigger --
+            # the fallback stays regardless, since it costs nothing and is a
+            # cheap defense against the same issue on a future model swap.
             content = choice.get("reasoning_content") or ""
         return content

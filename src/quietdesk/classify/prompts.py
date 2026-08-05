@@ -44,6 +44,24 @@ def _render_messages(messages: Sequence[Any]) -> list[str]:
 # "the last word here was someone else's" without repeating the whole thread.
 _AUTHORSHIP_TAIL_COUNT = 3
 
+# Caps the direct-mention list below at the most recent 20 mentions. This
+# list was previously unbounded -- it iterates every message in the thread,
+# not just the ones inside `char_budget` -- and was harmless against the old
+# model's 131072-token context, but qwen3-vl-8b-instruct's 32768-token window
+# makes it a real risk: a measured 2000-message thread where every message
+# directly mentions the user built a 205492-char / 102827-token prompt, and
+# LocalAI's hard `HTTP 500 ... exceeds the available context size (32768
+# tokens)` on that request is not caught anywhere in `classify_thread` (only
+# JSON-parsing errors are), so it propagates up to `_poll_once`'s per-source
+# handler and marks the *entire source* `status='error'` for that poll --
+# and since `threads.last_classified_fingerprint` is only written on success,
+# the same oversized thread re-triggers this on every subsequent poll,
+# permanently wedging classification for that source. 20 keeps this block a
+# small, bounded fraction of `char_budget` regardless of thread length, while
+# still giving the model plenty of direct-mention evidence to ground the
+# resolved_by_other/requires_user_decision judgment.
+_DIRECT_MENTION_CAP = 20
+
 
 def _build_addressing_context(messages: Sequence[Any]) -> str:
     """Deterministic, collector-computed grounding for the two vacation-mode
@@ -60,16 +78,27 @@ def _build_addressing_context(messages: Sequence[Any]) -> str:
     when a collector doesn't compute the signal yet (see `models.py`) --
     rendered here as "unknown", kept distinct from a confirmed "none"/"not
     you" so the prompt never overclaims a signal that isn't actually there.
+
+    The direct-mention list is capped at `_DIRECT_MENTION_CAP` (most recent
+    mentions win) with an explicit "N earlier ... omitted" line when the cap
+    is hit -- see that constant's comment for why this is capped at all.
     """
+    direct_mention_rows = [row for row in messages if _field(row, "mentions_me") == "direct"]
+    omitted_mentions = max(0, len(direct_mention_rows) - _DIRECT_MENTION_CAP)
+    kept_mention_rows = direct_mention_rows[-_DIRECT_MENTION_CAP:]
+
     direct_mentions: list[str] = []
-    for row in messages:
-        if _field(row, "mentions_me") == "direct":
-            author = _field(row, "author_display") or _field(row, "author", "unknown")
-            ts = _field(row, "ts", "")
-            direct_mentions.append(f"- [{ts}] {author} directly addressed you (@mention or 1:1 DM/email)")
+    for row in kept_mention_rows:
+        author = _field(row, "author_display") or _field(row, "author", "unknown")
+        ts = _field(row, "ts", "")
+        direct_mentions.append(f"- [{ts}] {author} directly addressed you (@mention or 1:1 DM/email)")
 
     lines = ["Messages that directly addressed you (@mention, or a 1:1 DM/email):"]
     if direct_mentions:
+        if omitted_mentions:
+            # Honest about what got left out -- this block's whole purpose is
+            # being ground truth, so silently truncating it would defeat that.
+            lines.append(f"... [{omitted_mentions} earlier direct mention(s) omitted for length] ...")
         lines.extend(direct_mentions)
     else:
         lines.append("- none known (either genuinely none, or this collector doesn't compute the signal yet)")
@@ -188,12 +217,30 @@ def build_classification_prompt(
     )
 
 
-_CLASSIFICATION_INSTRUCTIONS = """\
+_CLASSIFICATION_INSTRUCTIONS = (
+    """\
 You are a message-triage classifier for a single user's unified work inbox.
 Given one conversation thread and a static client/environment mapping,
 output a single JSON object with exactly these keys:
 
-- "title": short human-readable summary of the thread (max ~8 words)
+- "title": short human-readable summary of the thread (max ~8 words). \
+Write the title in the SAME language the thread itself is written in -- \
+never translate it into English. If the thread is already in English, \
+English is correct: the rule is "match the thread's language", not "prefer \
+a specific language" -- Russian and German below are just two examples, \
+not an exhaustive or preferred list. """
+    # Deliberately non-English (Russian): this is functional prompt data
+    # demonstrating the language-preservation rule to the local LLM, not a
+    # UI string or piece of documentation -- exempt from CLAUDE.md's
+    # English-only rule, which covers code/comments/docs/UI strings.
+    """Example: thread text "Сервер упал, нужна помощь срочно" (Russian) -> \
+title "Сервер упал, нужна помощь" (stays Russian, not translated to \
+English). """
+    # Deliberately non-English (German): same reasoning as the Russian
+    # example above -- functional prompt data, not a UI string/doc.
+    """Example: thread text "Der Server ist abgestürzt, bitte dringend \
+helfen" (German) -> title "Server abgestürzt, dringende Hilfe" (stays \
+German, not translated to English).
 - "urgency": integer 1-3 (1=low, 2=normal, 3=high/time-critical)
 - "importance": integer 1-3 (1=low, 2=normal, 3=high-stakes)
 - "clients_affected": array of client name strings from the mapping below \
@@ -220,6 +267,7 @@ own decision must never be treated as settled.
 Output ONLY the JSON object — no markdown code fences, no explanation, no
 text before or after it.\
 """
+)
 
 
 _ROUTER_INSTRUCTIONS = """\
@@ -256,14 +304,33 @@ def build_router_prompt(user_text: str, task_context: str) -> str:
     )
 
 
-_SUMMARY_INSTRUCTIONS = """\
+_SUMMARY_INSTRUCTIONS = (
+    """\
 You maintain a rolling summary of a long conversation thread for a triage
 classifier that never sees the full history. Update the summary below to
 fold in the new messages. Keep it short (a few sentences), factual, and
 focused on: what's being asked or reported, key decisions, open items, and
-any client/environment/urgency signal. Output ONLY the updated summary text
-— no preamble, no markdown, no JSON.\
+any client/environment/urgency signal. Write the summary in the SAME \
+language the thread's messages are written in -- never translate it into \
+English. If the thread is already in English, English is correct: the rule \
+is "match the thread's language", not "prefer a specific language" -- \
+Russian and German below are just two examples, not an exhaustive or \
+preferred list. """
+    # Deliberately non-English (Russian): this is functional prompt data
+    # demonstrating the language-preservation rule to the local LLM, not a
+    # UI string or piece of documentation -- exempt from CLAUDE.md's
+    # English-only rule, which covers code/comments/docs/UI strings.
+    """Example: messages say "Встреча перенесена на пятницу" (Russian) -> \
+summary "Встреча перенесена на пятницу" (stays Russian, not translated to \
+English). """
+    # Deliberately non-English (German): same reasoning as the Russian
+    # example above -- functional prompt data, not a UI string/doc.
+    """Example: messages say "Das Meeting wurde auf Freitag verschoben" \
+(German) -> summary "Meeting auf Freitag verschoben" (stays German, not \
+translated to English). Output ONLY the updated summary text — no \
+preamble, no markdown, no JSON.\
 """
+)
 
 
 def build_summary_update_prompt(previous_summary: str | None, new_messages: Sequence[Any]) -> str:

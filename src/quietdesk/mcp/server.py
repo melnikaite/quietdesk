@@ -277,9 +277,9 @@ def build_server(
     async def set_claude_mode(task_id: str, mode: str) -> dict[str, Any]:
         """Manually set a task's claude_mode (auto|on_demand|private, SPEC.md
         privacy: not everything should reach the cloud). Sticky
-        (claude_mode_source='manual') and logs a correction -- Gemma may only
-        ever suggest a mode change, never apply one itself; this tool is the
-        actual, explicit change."""
+        (claude_mode_source='manual') and logs a correction -- the local model
+        may only ever suggest a mode change, never apply one itself; this tool
+        is the actual, explicit change."""
         conn = await connect(db_path)
         try:
             await service.set_claude_mode(conn, task_id, mode)
@@ -305,7 +305,7 @@ def build_server(
     ) -> dict[str, Any]:
         """Register a new project: a real repo path plus optional matching
         hints ({"repos": [...], "channels": [...]}) used by
-        resolve_project_for_thread/the Gemma suggester."""
+        resolve_project_for_thread/the local-model suggester."""
         conn = await connect(db_path)
         try:
             project_id = await service.create_project(conn, name, path, description, hints)

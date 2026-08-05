@@ -17,8 +17,8 @@ this.
 `polish_voice_transcript` is a small, related helper for SPEC.md §9's "voice
 as text" flow: lightly cleans up a raw STT transcript using thread context,
 without changing its meaning. Kept in this module rather than a new file
-since it's the same shape of "one plain-text Gemma call that must never
-raise" as `answer_local_query`.
+since it's the same shape of "one plain-text call to the local model that
+must never raise" as `answer_local_query`.
 """
 
 from __future__ import annotations
@@ -88,8 +88,8 @@ async def polish_voice_transcript(
     llm_client: LLMClient, config: AppConfig, transcript: str, task_context: str
 ) -> str:
     """Lightly polish a raw STT transcript using thread context (SPEC.md §9
-    "voice as text": "transcribed, then polished by Gemma using thread
-    context ... producing an editable draft").
+    "voice as text": "transcribed, then polished by the local model using
+    thread context ... producing an editable draft").
 
     On any LLM failure, returns the raw transcript unchanged rather than
     raising or blocking the voice_message endpoint -- an unpolished but

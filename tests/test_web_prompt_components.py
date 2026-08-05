@@ -259,10 +259,10 @@ def test_replay_skips_unknown_thread_ids(make_client):
     assert resp.json() == []
 
 
-# --- live smoke test against the real LocalAI/Gemma server -------------------
+# --- live smoke test against the real LocalAI/local model server ------------
 
 
-def test_preview_and_replay_live_against_real_gemma(tmp_path):
+def test_preview_and_replay_live_against_the_local_model(tmp_path):
     """SPEC.md §6 asks for at least one live check of the replay path (not
     just mocks). This replays against a small handful (2) of the fixture's
     threads -- not the full 20 -- to keep wall-clock cost reasonable; the

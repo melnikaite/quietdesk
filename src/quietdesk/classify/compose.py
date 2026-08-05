@@ -5,12 +5,12 @@ given verbatim into the outbox -- there is no LLM step at all, so the user
 has to type the actual reply. `compose_reply` is an opt-in drafting aid: it
 takes the user's rough intent (a short instruction or bullet points), the
 thread's recent context, and a "style corpus" of the user's own past sent
-messages on the same channel, and asks the local Gemma model to expand that
+messages on the same channel, and asks the local model to expand that
 into a polished reply in the user's own voice.
 
 Same shape as `classify/local_query.py`'s `answer_local_query` /
-`polish_voice_transcript` -- a single plain-text (not JSON) Gemma call that
-must never raise. On any LLM failure this returns the user's original,
+`polish_voice_transcript` -- a single plain-text (not JSON) call to the
+local model that must never raise. On any LLM failure this returns the user's original,
 unpolished intent text unchanged rather than raising or blocking the draft
 flow -- an unpolished-but-present draft beats losing the message entirely,
 same rationale as `polish_voice_transcript`'s fallback.

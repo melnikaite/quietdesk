@@ -4,8 +4,8 @@
 -- signals ({"channels": [...], "repos": ["owner/repo", ...],
 -- "jira_prefixes": [...], "clients": [...]}) used for deterministic
 -- matching (e.g. against thread_refs' github_pr ref_values) and as context
--- for the Gemma-based suggestion — Gemma only ever proposes, the
--- confirmation is the user's.
+-- for the local-model-based suggestion — the local model only ever
+-- proposes, the confirmation is the user's.
 CREATE TABLE projects (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL,

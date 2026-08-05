@@ -175,11 +175,11 @@ async def test_scheduled_self_review_advances_checkpoint_even_on_llm_failure(see
     assert await get_setting(seeded_conn, LAST_SELF_REVIEW_SETTING_KEY) is not None
 
 
-# --- live smoke test against the real LocalAI/Gemma server -------------------
+# --- live smoke test against the real LocalAI/local model server ------------
 
 
 @pytest.mark.asyncio
-async def test_scheduled_self_review_live_against_real_gemma(seeded_conn):
+async def test_scheduled_self_review_live_against_the_local_model(seeded_conn):
     config = AppConfig(daemon={"self_review_interval_seconds": 1})
     async with httpx.AsyncClient(timeout=httpx.Timeout(120.0)) as http_client:
         client = LLMClient(config, http_client)

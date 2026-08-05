@@ -185,11 +185,11 @@ def test_approving_a_proposal_via_post_prompt_components(make_client):
     assert created["content"] == proposal["content"]
 
 
-# --- live smoke test against the real LocalAI/Gemma server -------------------
+# --- live smoke test against the real LocalAI/local model server ------------
 
 
 @pytest.mark.asyncio
-async def test_review_corrections_live_against_real_gemma(tmp_path):
+async def test_review_corrections_live_against_the_local_model(tmp_path):
     config = AppConfig()
     async with httpx.AsyncClient(timeout=httpx.Timeout(120.0)) as http_client:
         client = LLMClient(config, http_client)

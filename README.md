@@ -12,8 +12,8 @@ the work you actually hand it — nothing more, nothing less.
 
 Work communication is scattered across Slack, Telegram, and two mailboxes,
 and most of it doesn't need a person's full attention right away. quietdesk
-collects everything into one place, uses a small local model (Gemma, via
-[LocalAI](https://localai.io)) to triage and prioritize it for free, and
+collects everything into one place, uses a small local model, via
+[LocalAI](https://localai.io), to triage and prioritize it for free, and
 only calls in Claude — the expensive, cloud, actually-capable model — for
 the messages that need real thought or drafted replies. You decide, per
 task, whether Claude gets to see it at all.
@@ -76,7 +76,7 @@ config file by hand.
 
 - macOS, Windows, or Linux; Python ≥ 3.12; [uv](https://docs.astral.sh/uv/)
 - A local OpenAI-compatible LLM server for classification/routing — this
-  project defaults to [LocalAI](https://localai.io) serving Gemma at
+  project defaults to [LocalAI](https://localai.io) serving `qwen3-vl-8b-instruct` at
   `http://127.0.0.1:1240/v1`, but anything OpenAI-API-compatible works
 - Claude Code / the Claude Agent SDK authenticated on the machine, for the
   per-task Claude sessions

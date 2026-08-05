@@ -1,20 +1,21 @@
-"""Gemma-based project suggestion (SPEC.md §7.x "Projects").
+"""Local-model-based project suggestion (SPEC.md §7.x "Projects").
 
 Fallback tier below `quietdesk.service.resolve_project_for_thread`'s
 deterministic ref/channel match: when nothing matches deterministically,
-this asks the local Gemma model to pick the best-matching project from the
-already-configured list, given the task's context. Gemma only ever
+this asks the local model to pick the best-matching project from the
+already-configured list, given the task's context. The local model only ever
 *suggests* here -- nothing calls `service.set_task_project` on its own
 behalf; the caller (the web layer) surfaces the suggestion for the user to
-accept or ignore, exactly like a Gemma "mark done?" suggestion elsewhere in
+accept or ignore, exactly like a "mark done?" suggestion elsewhere in
 this codebase.
 
 Follows the same robustness pattern as `classify/router.py`: never raises,
 never hangs, and defaults to "no answer" (`None`) on any failure -- an
 unreachable LLM or a malformed response must never surface as an error to
-the caller, just as a missing suggestion. A project id that Gemma names but
-that isn't actually in the `projects` list it was given is treated exactly
-like `None` -- an LLM is never trusted to invent an id that doesn't exist.
+the caller, just as a missing suggestion. A project id that the local model
+names but that isn't actually in the `projects` list it was given is treated
+exactly like `None` -- an LLM is never trusted to invent an id that doesn't
+exist.
 """
 
 from __future__ import annotations
@@ -72,12 +73,13 @@ async def suggest_project(
     task_context: str,
     projects: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
-    """Ask Gemma to pick the best-matching project for a task, or return None.
+    """Ask the local model to pick the best-matching project for a task, or
+    return None.
 
     `projects` is the already-fetched `service.list_projects` result. Returns
     `{"project_id": ..., "name": ..., "reasoning": ...}` on a valid match,
-    or `None` if there are no candidates, Gemma declines to pick one, or
-    anything about the call/response is unusable.
+    or `None` if there are no candidates, the local model declines to pick
+    one, or anything about the call/response is unusable.
     """
     if not projects:
         return None
@@ -96,9 +98,9 @@ async def suggest_project(
         return None
 
     if not project_id or project_id not in valid_ids:
-        # Either Gemma declined (null) or named an id that doesn't actually
-        # exist in the list it was given -- both are treated as "no answer",
-        # never a forced/hallucinated pick.
+        # Either the local model declined (null) or named an id that doesn't
+        # actually exist in the list it was given -- both are treated as "no
+        # answer", never a forced/hallucinated pick.
         return None
 
     return {"project_id": project_id, "name": names_by_id[project_id], "reasoning": reasoning}

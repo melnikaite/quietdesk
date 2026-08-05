@@ -1,7 +1,7 @@
 """Tests for `classify.compose` (SPEC.md §6 "reply style corpus" /
 §11 `draft_reply(..., compose=True)`).
 
-Includes a live smoke test against the real LocalAI/Gemma server, matching
+Includes a live smoke test against the real LocalAI/local model server, matching
 the pattern in tests/test_local_query.py / tests/test_self_review.py.
 """
 
@@ -281,11 +281,11 @@ async def test_fetch_style_corpus_respects_limit_across_both_sources(tmp_path):
         await conn.close()
 
 
-# --- live smoke test against the real LocalAI/Gemma server -------------------
+# --- live smoke test against the real LocalAI/local model server ------------
 
 
 @pytest.mark.asyncio
-async def test_compose_reply_live_against_real_gemma():
+async def test_compose_reply_live_against_the_local_model():
     config = AppConfig()
     async with httpx.AsyncClient(timeout=httpx.Timeout(120.0)) as http_client:
         client = LLMClient(config, http_client)

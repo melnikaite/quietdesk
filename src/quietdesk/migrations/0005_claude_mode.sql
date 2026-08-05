@@ -4,11 +4,11 @@
 -- once the user explicitly writes to the task (the global default — also
 -- avoids spinning up a session per FYI thread); private = task content
 -- NEVER reaches Claude — classification, the mirror, drafts, reactions all
--- still work via local Gemma + source APIs only.
+-- still work via the local model + source APIs only.
 --
 -- default_claude_mode on sources and claude_mode_override on contacts feed
--- the mode a NEW task is created with (SPEC.md: Gemma proposes, never
--- decides, privacy); claude_mode_source mirrors priority_source's
+-- the mode a NEW task is created with (SPEC.md: the local model proposes,
+-- never decides, privacy); claude_mode_source mirrors priority_source's
 -- auto/manual stickiness so a manual choice is never silently overridden.
 
 ALTER TABLE sources ADD COLUMN default_claude_mode TEXT NOT NULL DEFAULT 'on_demand'

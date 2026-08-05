@@ -19,7 +19,14 @@ from starlette.testclient import TestClient
 from quietdesk.config import AppConfig
 from quietdesk.models import IncomingMessage, ReactionSummary
 from quietdesk.storage import connect, ensure_thread, ingest_message, mark_read_cursor
-from quietdesk.web.app import _sse_line, _task_signatures, create_app, priority_dot
+from quietdesk.web.app import (
+    _CONTEXT_TAIL_THREADS_LIMIT,
+    _sse_line,
+    _summarize_task_context,
+    _task_signatures,
+    create_app,
+    priority_dot,
+)
 
 
 def ago(minutes: int) -> datetime:
@@ -154,6 +161,51 @@ def test_priority_dot_red_on_prod_incident_regardless_of_urgency():
 def test_priority_dot_yellow_and_green():
     assert priority_dot(urgency=2, environment="unknown", category="fyi") == "yellow"
     assert priority_dot(urgency=1, environment="demo", category="question") == "green"
+
+
+# --- _summarize_task_context thread cap (unit-level, no DB) -----------------
+
+
+def _context_thread(i: int) -> dict:
+    return {
+        "source": f"slack:chan{i}",
+        "title": f"thread-{i}",
+        "messages": [
+            {"ts": f"t{i}", "author_display": f"Author{i}", "author": f"author{i}", "text": f"msg {i}"}
+        ],
+    }
+
+
+def _context_detail(thread_count: int) -> dict:
+    return {
+        "task": {"title": "Some task", "category": "fyi", "urgency": 2},
+        "threads": [_context_thread(i) for i in range(thread_count)],
+    }
+
+
+def test_summarize_task_context_caps_threads_and_reports_omitted_count():
+    total = _CONTEXT_TAIL_THREADS_LIMIT + 4
+    context = _summarize_task_context(_context_detail(total))
+
+    assert context.count("-- thread ") == _CONTEXT_TAIL_THREADS_LIMIT
+    # most recent threads win (detail["threads"] is ordered oldest-first) --
+    # the earliest ones are the ones that get omitted.
+    assert "thread-0" not in context
+    assert f"thread-{total - 1}" in context
+    assert "4 earlier thread(s) omitted for length" in context
+
+
+def test_summarize_task_context_keeps_everything_under_the_cap():
+    context = _summarize_task_context(_context_detail(_CONTEXT_TAIL_THREADS_LIMIT))
+
+    assert context.count("-- thread ") == _CONTEXT_TAIL_THREADS_LIMIT
+    assert "thread-0" in context
+    assert f"thread-{_CONTEXT_TAIL_THREADS_LIMIT - 1}" in context
+    assert "omitted for length" not in context
+
+
+def test_summarize_task_context_none_detail_returns_empty_string():
+    assert _summarize_task_context(None) == ""
 
 
 # --- GET /api/tasks -----------------------------------------------------------

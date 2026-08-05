@@ -11,8 +11,9 @@ server:
 
 llm:
   base_url: http://127.0.0.1:1240/v1
-  model: gemma-4-e4b-it-qat-q4_0
+  model: qwen3-vl-8b-instruct
   reasoning_effort: none   # do not change — see config.py docstring
+  timeout_seconds: 180   # whole-request HTTP timeout incl. server-side queue wait, see config.py LLMConfig docstring
   # base_url doesn't have to be local — any OpenAI-compatible endpoint works
   # (a hosted provider, a shared team instance). If it requires auth, set
   # the key via the QUIETDESK_LLM__API_KEY environment variable —
@@ -23,8 +24,8 @@ classification:
   char_budget: 12000       # see SPEC.md §4.4; revisit after the stream-B benchmark
   repair_attempts: 2
   # clients_yaml_path: ~/.quietdesk/clients.yaml
-  # SPEC.md §4 point 3: a static client->environment mapping fed to Gemma as
-  # classification context. Not a strictly-parsed schema, just a text blob —
+  # SPEC.md §4 point 3: a static client->environment mapping fed to the local
+  # model as classification context. Not a strictly-parsed schema, just a text blob —
   # keep it simple, e.g.:
   #
   #   clients:

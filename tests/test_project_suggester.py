@@ -1,7 +1,7 @@
 """Tests for `classify.project_suggester.suggest_project` (SPEC.md §7.x
 "Projects", Gemma fallback below the deterministic ref/channel match).
 
-Includes a live smoke test against the real LocalAI/Gemma server (matching
+Includes a live smoke test against the real LocalAI/local model server (matching
 the pattern in tests/test_router.py / tests/test_classifier.py's live
 counterparts) -- not just mocked LLM responses.
 """
@@ -117,13 +117,13 @@ def test_build_project_suggestion_prompt_includes_project_hints_and_context():
     assert "fix the login bug" in prompt
 
 
-# --- live smoke test against the real LocalAI/Gemma server -------------------
+# --- live smoke test against the real LocalAI/local model server ------------
 
 
 @pytest.mark.asyncio
-async def test_suggest_project_live_against_real_gemma():
+async def test_suggest_project_live_against_the_local_model():
     """Real end-to-end call against the LocalAI endpoint configured in
-    AppConfig defaults (http://127.0.0.1:1240/v1, gemma-4-e4b-it-qat-q4_0) --
+    AppConfig defaults (http://127.0.0.1:1240/v1, currently qwen3-vl-8b-instruct) --
     not a mock. Two scenarios: a task that clearly matches one project by
     description, and one that matches none."""
     config = AppConfig()
@@ -141,7 +141,7 @@ async def test_suggest_project_live_against_real_gemma():
             "customers are reporting it in the app store reviews.",
             PROJECTS,
         )
-        assert clear_match is not None, "expected a live Gemma match for an iOS-app-shaped task"
+        assert clear_match is not None, "expected a live local-model match for an iOS-app-shaped task"
         assert clear_match["project_id"] == "project-mobile"
 
         no_match = await suggest_project(

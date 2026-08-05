@@ -48,7 +48,7 @@ async def route(
 ) -> RouterDecision:
     """Decide the destination for one chat input.
 
-    Checks the `/g` / `/r` prefix override first; otherwise calls Gemma with
+    Checks the `/g` / `/r` prefix override first; otherwise calls the local model with
     `build_router_prompt` and parses the result into a `RouterDecision`. Any
     failure along the way (unreachable LLM, invalid JSON, a decision that
     doesn't validate) defaults to `agent_task` — never a silent no-op.

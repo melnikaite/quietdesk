@@ -3,7 +3,7 @@
 -- (main.py's _classify_and_link_task) -- classification is cheap, but
 -- "cheap" isn't "free": re-poll windows re-deliver already-seen messages on
 -- every poll interval, and without this a thread with no real activity
--- gets a fresh Gemma call every poll_interval_seconds forever.
+-- gets a fresh local-model call every poll_interval_seconds forever.
 --
 -- `last_classified_fingerprint` (not just a timestamp) is deliberate: a
 -- reaction added to an OLD message doesn't change that message's `ts`, and

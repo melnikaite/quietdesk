@@ -101,17 +101,31 @@ async def test_chat_sends_bearer_token_when_api_key_set():
 @pytest.mark.asyncio
 async def test_preflight_sends_bearer_token_when_api_key_set():
     captured: dict = {}
+    config = AppConfig(llm={"api_key": "sk-test-123"})
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured["headers"] = request.headers
-        return httpx.Response(200, json={"data": [{"id": "gemma-4-e4b-it-qat-q4_0"}]})
+        return httpx.Response(200, json={"data": [{"id": config.llm.model}]})
 
-    config = AppConfig(llm={"api_key": "sk-test-123"})
     client = _client_with_transport(handler, config)
     await client.preflight()
 
     assert captured["headers"]["authorization"] == "Bearer sk-test-123"
     await client.aclose()
+
+
+def test_client_uses_configured_timeout_seconds():
+    config = AppConfig(llm={"timeout_seconds": 42.0})
+    client = LLMClient(config)
+    assert client._client.timeout.read == 42.0
+    assert client._client.timeout.connect == 42.0
+
+
+def test_client_uses_default_timeout_seconds_when_unset():
+    config = AppConfig()
+    client = LLMClient(config)
+    assert client._client.timeout.read == 180.0
+    assert client._client.timeout.connect == 180.0
 
 
 def test_api_key_never_leaks_via_repr():

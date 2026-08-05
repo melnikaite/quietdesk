@@ -45,9 +45,9 @@ class ClaudeMode(StrEnum):
     own. `on_demand` (the global default): a session exists only once the
     user has explicitly written to the task — also avoids a session per
     FYI thread. `private`: task content NEVER reaches Claude; classification,
-    the mirror, reactions, and reply drafts still work via local Gemma and
-    the source APIs only. Gemma may only *suggest* a mode change, never
-    silently apply one — see `quietdesk.service.set_claude_mode`.
+    the mirror, reactions, and reply drafts still work via the local model
+    and the source APIs only. The local model may only *suggest* a mode
+    change, never silently apply one — see `quietdesk.service.set_claude_mode`.
     """
 
     auto = "auto"

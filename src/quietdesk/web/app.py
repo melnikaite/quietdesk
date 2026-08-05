@@ -600,7 +600,7 @@ def create_app(
     ) -> dict[str, Any]:
         """Shared core of `POST .../turns`: given a task and some already-
         produced text (typed input, or a voice transcript already polished
-        by Gemma), runs the exact same reply/local_query/agent_task routing
+        by the local model), runs the exact same reply/local_query/agent_task routing
         and dispatch (SPEC.md §5) -- both the text and voice endpoints call
         this so the branching logic is never duplicated. Raises the same
         `HTTPException`s (404/409) the text endpoint always has.
@@ -644,7 +644,7 @@ def create_app(
 
         # Privacy gate (SPEC.md claude_mode): a `private` task's content must
         # never reach Claude without an explicit, per-request confirmation.
-        # Routing itself (above) is a local Gemma call, never Claude, so it
+        # Routing itself (above) is a local-model call, never Claude, so it
         # runs regardless of claude_mode -- only the actual enqueue is gated.
         claude_mode = task_row["claude_mode"]
         if claude_mode == "private" and not confirm_private:
@@ -953,7 +953,7 @@ def create_app(
     # preview/replay reuse classify/classifier.py's/prompts.py's own
     # `build_classification_prompt` + few-shot-appending logic verbatim (see
     # `_build_live_classification_prompt`) so they can never drift from what
-    # actually gets sent to Gemma.
+    # actually gets sent to the local model.
 
     @app.get("/api/prompt_components")
     async def get_prompt_components(
@@ -1117,7 +1117,7 @@ def create_app(
         file: UploadFile = File(...),
         db: aiosqlite.Connection = Depends(get_db),
     ) -> dict[str, Any]:
-        """"Voice as text" (SPEC.md §9): transcribe -> Gemma-polish using
+        """"Voice as text" (SPEC.md §9): transcribe -> local-model-polish using
         thread context -> route through the EXACT SAME reply/local_query/
         agent_task dispatch a typed message uses (`_route_and_dispatch_text`)
         -- never a blind auto-send. Returns the same shape `POST .../turns`
@@ -1516,17 +1516,42 @@ _CONTEXT_TAIL_MESSAGES_PER_THREAD = 15
 task_context — a router decision needs recent gist, not the full thread
 (that's the classifier's job, with its own char-budget handling)."""
 
+_CONTEXT_TAIL_THREADS_LIMIT = 10
+"""Caps the number of threads folded into `_summarize_task_context`'s
+output (most recent by `last_message_at` win — `detail["threads"]` is
+already ordered ascending by `_fetch_task_detail`, same assumption
+`_latest_thread_for_reply` relies on). Before this cap, a task with many
+merged threads (`merge_tasks`, SPEC.md §4.5) grew this context without
+limit -- harmless against the old model's 131072-token context, but
+qwen3-vl-8b-instruct's 32768-token window makes an unbounded thread count
+times `_CONTEXT_TAIL_MESSAGES_PER_THREAD` lines each a real risk of
+exceeding the context on a heavily-merged task. 10 threads (150 message
+lines at most) keeps this block a small, bounded slice of the window even
+in the worst case, matching the small-round-number style of the other caps
+in this area (`_CONTEXT_TAIL_MESSAGES_PER_THREAD`, prompts.py's
+`_AUTHORSHIP_TAIL_COUNT`/`_DIRECT_MENTION_CAP`)."""
+
 
 def _summarize_task_context(detail: dict[str, Any] | None) -> str:
     """Builds a compact text block for the router prompt: task title/category
     plus each thread's most recent messages. Deliberately not the full
     classifier char-budget treatment (SPEC.md §4.4) — the router just needs
-    enough gist to tell reply/local_query/agent_task apart."""
+    enough gist to tell reply/local_query/agent_task apart.
+
+    Caps the number of threads at `_CONTEXT_TAIL_THREADS_LIMIT` (most recent
+    threads win) with an explicit "N earlier thread(s) omitted" line when the
+    cap is hit -- see that constant's comment for why."""
     if detail is None:
         return ""
     task = detail["task"]
     lines = [f"Task: {task['title']} (category={task['category']}, urgency={task['urgency']})"]
-    for thread in detail["threads"]:
+    threads = detail["threads"]
+    omitted_threads = max(0, len(threads) - _CONTEXT_TAIL_THREADS_LIMIT)
+    if omitted_threads:
+        # Honest about what got left out, same rationale as
+        # prompts._build_addressing_context's omitted-mentions marker.
+        lines.append(f"... [{omitted_threads} earlier thread(s) omitted for length] ...")
+    for thread in threads[-_CONTEXT_TAIL_THREADS_LIMIT:]:
         lines.append(f"-- thread {thread['source']} ({thread.get('title') or 'untitled'}) --")
         tail = thread["messages"][-_CONTEXT_TAIL_MESSAGES_PER_THREAD:]
         for m in tail:
@@ -1638,7 +1663,7 @@ async def _build_live_classification_prompt(
     active thread) -- the same `build_classification_prompt` call plus the
     same enabled-few-shot-components appending as
     `classify/classifier.py::classify_thread`, so this preview can never
-    drift from what's actually sent to Gemma. Returns `None` if there is no
+    drift from what's actually sent to the local model. Returns `None` if there is no
     thread in the database yet to preview against.
     """
     task_row = await (

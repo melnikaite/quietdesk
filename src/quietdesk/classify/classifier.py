@@ -1,4 +1,4 @@
-"""Thread classification via the local Gemma model.
+"""Thread classification via the local model.
 
 Implements the mandatory repair loop (SPEC.md §4.8): on invalid JSON or a
 failed `Classification(**data)` validation, retry with the validation error

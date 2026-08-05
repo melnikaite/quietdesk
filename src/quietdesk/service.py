@@ -738,10 +738,10 @@ async def remember(fact: str, memory_dir: Path) -> None:
 # --- Claude participation mode (privacy) --------------------------------------
 #
 # Not every task's content should reach Claude (cloud). See
-# `quietdesk.models.ClaudeMode` for the three modes. Gemma may only ever
-# *suggest* a mode change — these functions are the only path that actually
-# changes it, and every change is manual + logged (there is no "Gemma
-# silently decided this is private" path).
+# `quietdesk.models.ClaudeMode` for the three modes. The local model may only
+# ever *suggest* a mode change — these functions are the only path that
+# actually changes it, and every change is manual + logged (there is no "the
+# local model silently decided this is private" path).
 
 VALID_CLAUDE_MODES = ("auto", "on_demand", "private")
 
@@ -813,7 +813,7 @@ async def resolve_default_claude_mode(
 #
 # A Claude session needs the actual project repo as its cwd, not a sterile
 # sandbox. Resolution is layered by confidence: a deterministic ref/channel
-# match (this module) > a Gemma suggestion (classify.project_suggester,
+# match (this module) > a local-model suggestion (classify.project_suggester,
 # never auto-applied) > a manual pick > the sandbox fallback. Changing an
 # already-sessioned task's project never silently moves the session — see
 # `set_task_project`'s `session_restart_required` flag.
@@ -972,8 +972,8 @@ async def resolve_project_for_thread(conn: aiosqlite.Connection, thread_id: str)
     cross-channel correlation) whose owner/repo path appears in a project's
     `hints.repos`, or the thread's source id appearing in a project's
     `hints.channels`. First match wins. Returns `None` if nothing matches —
-    that's the expected common case; a Gemma suggestion or a manual pick
-    are the fallbacks, this never guesses."""
+    that's the expected common case; a local-model suggestion or a manual
+    pick are the fallbacks, this never guesses."""
     thread = await (
         await conn.execute("SELECT source FROM threads WHERE id = ?", (thread_id,))
     ).fetchone()

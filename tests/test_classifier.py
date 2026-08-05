@@ -294,6 +294,76 @@ def test_build_addressing_context_stays_neutral_when_signals_unknown():
     assert "authorship not computed" in block
 
 
+def _direct_mention_messages(count: int) -> list[dict]:
+    return [
+        {
+            "author": f"user{i}",
+            "author_display": f"User{i}",
+            "text": "hi",
+            "ts": f"t{i}",
+            "mentions_me": "direct",
+            "from_me": False,
+        }
+        for i in range(count)
+    ]
+
+
+def test_build_addressing_context_caps_direct_mentions_and_reports_omitted_count():
+    from quietdesk.classify.prompts import _DIRECT_MENTION_CAP, _build_addressing_context
+
+    total = _DIRECT_MENTION_CAP + 5
+    block = _build_addressing_context(_direct_mention_messages(total))
+
+    # only the most recent _DIRECT_MENTION_CAP mentions are listed verbatim.
+    # NB: block.count("directly addressed you") would be off by one -- the
+    # block's header line ("Messages that directly addressed you (@mention,
+    # or a 1:1 DM/email):") itself contains this substring, so a naive count
+    # always overcounts by 1. Count only the actual list-item lines instead.
+    item_lines = [line for line in block.split("\n") if line.startswith("- [") and "directly addressed you" in line]
+    assert len(item_lines) == _DIRECT_MENTION_CAP
+    assert "User0 directly addressed you" not in block
+    assert f"User{total - 1} directly addressed you" in block
+    assert "5 earlier direct mention(s) omitted for length" in block
+
+
+def test_build_addressing_context_keeps_everything_under_the_cap():
+    from quietdesk.classify.prompts import _DIRECT_MENTION_CAP, _build_addressing_context
+
+    block = _build_addressing_context(_direct_mention_messages(_DIRECT_MENTION_CAP))
+
+    # See the comment in the test above: block.count(...) would double-count
+    # the header line, so we count only the actual "- [" list-item lines.
+    item_lines = [line for line in block.split("\n") if line.startswith("- [") and "directly addressed you" in line]
+    assert len(item_lines) == _DIRECT_MENTION_CAP
+    assert "User0 directly addressed you" in block
+    assert f"User{_DIRECT_MENTION_CAP - 1} directly addressed you" in block
+    assert "omitted for length" not in block
+
+
+def test_classification_instructions_require_matching_thread_language():
+    from quietdesk.classify.prompts import _CLASSIFICATION_INSTRUCTIONS
+
+    # The rule itself must survive a future edit -- these phrases are what
+    # actually enforces "don't translate the title into English".
+    assert "same language" in _CLASSIFICATION_INSTRUCTIONS.lower()
+    assert "never translate" in _CLASSIFICATION_INSTRUCTIONS.lower()
+    assert "english" in _CLASSIFICATION_INSTRUCTIONS.lower()
+    # The concrete Russian and German examples that make the rule stick
+    # (prose alone has been measured to fail this instruction shape).
+    assert "Сервер упал" in _CLASSIFICATION_INSTRUCTIONS
+    assert "abgestürzt" in _CLASSIFICATION_INSTRUCTIONS
+
+
+def test_summary_instructions_require_matching_thread_language():
+    from quietdesk.classify.prompts import _SUMMARY_INSTRUCTIONS
+
+    assert "same language" in _SUMMARY_INSTRUCTIONS.lower()
+    assert "never translate" in _SUMMARY_INSTRUCTIONS.lower()
+    assert "english" in _SUMMARY_INSTRUCTIONS.lower()
+    assert "Встреча перенесена" in _SUMMARY_INSTRUCTIONS
+    assert "Freitag verschoben" in _SUMMARY_INSTRUCTIONS
+
+
 @pytest.mark.asyncio
 async def test_classify_thread_prompt_includes_addressing_context_grounded_in_real_signals():
     llm = _FakeLLMClient([VALID_RESPONSE])

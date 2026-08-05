@@ -160,8 +160,8 @@ async def _persist_identity(
 
 
 def _load_clients_yaml(config: AppConfig) -> str:
-    """SPEC.md §4 point 3: a static client->environment mapping fed to Gemma
-    as classification context. Read lazily (once per poll iteration, not
+    """SPEC.md §4 point 3: a static client->environment mapping fed to the
+    local model as classification context. Read lazily (once per poll iteration, not
     cached across the daemon's lifetime — it's a small file, and a user
     editing it shouldn't require a restart). Unset or missing both resolve
     to "" rather than raising — classification must keep working with no
@@ -316,8 +316,8 @@ async def _classify_and_link_task(
     fingerprint = await _thread_fingerprint(conn, thread_id)
     if task_link is not None and fingerprint == thread_row["last_classified_fingerprint"]:
         # A thread that already has a task, whose content/reactions haven't
-        # changed since it was last classified -- nothing new for Gemma to
-        # say, and nothing that could have raised urgency or warranted a
+        # changed since it was last classified -- nothing new for the local
+        # model to say, and nothing that could have raised urgency or warranted a
         # batch push either. First-time classification (task_link is None)
         # always proceeds regardless of any stale/None fingerprint.
         return
