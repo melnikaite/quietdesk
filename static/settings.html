@@ -10,109 +10,111 @@
 <body class="settings-body">
   <div class="settings-page">
     <header class="settings-topbar">
-      <a href="/" class="icon-btn back-link" aria-label="Back to inbox">&#8592; Inbox</a>
-      <h1>Settings</h1>
+      <a href="/" class="icon-btn back-link" data-i18n-aria-label="task.back_aria" aria-label="Back to inbox">&#8592; <span data-i18n="settings.back_to_inbox">Inbox</span></a>
+      <h1 data-i18n="settings.heading">Settings</h1>
+      <div id="localePicker" class="locale-picker"></div>
     </header>
 
     <nav class="settings-tabs">
-      <button type="button" class="tab-btn active" data-tab="sources">Sources</button>
-      <button type="button" class="tab-btn" data-tab="projects">Projects</button>
-      <button type="button" class="tab-btn" data-tab="notifications">Notifications</button>
-      <button type="button" class="tab-btn" data-tab="prompt">Prompt</button>
+      <button type="button" class="tab-btn active" data-tab="sources" data-i18n="settings.tabs.sources">Sources</button>
+      <button type="button" class="tab-btn" data-tab="projects" data-i18n="settings.tabs.projects">Projects</button>
+      <button type="button" class="tab-btn" data-tab="notifications" data-i18n="settings.tabs.notifications">Notifications</button>
+      <button type="button" class="tab-btn" data-tab="prompt" data-i18n="settings.tabs.prompt">Prompt</button>
     </nav>
 
     <main class="settings-main">
 
       <section id="tab-sources" class="settings-section">
-        <h2>Sources</h2>
-        <p class="settings-hint">Enable/disable a collector, and set its default Claude mode and project.</p>
+        <h2 data-i18n="settings.sources.heading">Sources</h2>
+        <p class="settings-hint" data-i18n="settings.sources.hint">Enable/disable a collector, and set its default Claude mode and project.</p>
         <div id="sourcesList" class="settings-list">
-          <p class="empty-hint">Loading…</p>
+          <p class="empty-hint" data-i18n="settings.sources.loading">Loading…</p>
         </div>
 
-        <h3>Add integration</h3>
-        <p class="settings-hint">
+        <h3 data-i18n="settings.sources.add_heading">Add integration</h3>
+        <p class="settings-hint" data-i18n="settings.sources.add_hint">
           Pick a kind, then either paste its credentials directly (Slack/Telegram) or connect
           via Microsoft device-code sign-in (mail/Teams) — SPEC.md §8/§12.
         </p>
         <div id="addSourceKindPicker" class="add-source-kinds">
-          <p class="empty-hint">Loading…</p>
+          <p class="empty-hint" data-i18n="settings.sources.kinds_loading">Loading…</p>
         </div>
         <div id="addSourceForm" class="add-source-form"></div>
 
-        <h3>Request new integration</h3>
-        <p class="settings-hint">
+        <h3 data-i18n="settings.sources.request_heading">Request new integration</h3>
+        <p class="settings-hint" data-i18n="settings.sources.request_hint">
           Don't see the source you need? Describe it and a real Claude Code session will write a
           new collector plugin for it (SPEC.md §12 v2) — this can take a few minutes. Watch it
           work from the Inbox, under the task it creates.
         </p>
         <form id="requestIntegrationForm" class="settings-form">
-          <label>What do you need collected?
+          <label><span data-i18n="settings.sources.request_label">What do you need collected?</span>
             <textarea id="riDescription" rows="3"
+              data-i18n-placeholder="settings.sources.request_placeholder"
               placeholder="e.g. a collector for Discord DMs using discord.py"></textarea>
           </label>
-          <button type="submit">Request integration</button>
+          <button type="submit" data-i18n="settings.sources.request_button">Request integration</button>
         </form>
         <div id="requestIntegrationResult"></div>
       </section>
 
       <section id="tab-projects" class="settings-section" hidden>
-        <h2>Projects</h2>
-        <p class="settings-hint">A project maps to a real working directory a Claude session runs in.</p>
+        <h2 data-i18n="settings.projects.heading">Projects</h2>
+        <p class="settings-hint" data-i18n="settings.projects.hint">A project maps to a real working directory a Claude session runs in.</p>
         <div id="projectsList" class="settings-list">
-          <p class="empty-hint">Loading…</p>
+          <p class="empty-hint" data-i18n="settings.projects.loading">Loading…</p>
         </div>
 
-        <h3>Add project</h3>
+        <h3 data-i18n="settings.projects.add_heading">Add project</h3>
         <form id="newProjectForm" class="settings-form">
-          <label>Name
-            <input id="npName" type="text" required placeholder="quietdesk">
+          <label><span data-i18n="settings.projects.name_label">Name</span>
+            <input id="npName" type="text" required data-i18n-placeholder="settings.projects.name_placeholder" placeholder="quietdesk">
           </label>
-          <label>Path
-            <input id="npPath" type="text" required placeholder="/Users/me/projects/quietdesk">
+          <label><span data-i18n="settings.projects.path_label">Path</span>
+            <input id="npPath" type="text" required data-i18n-placeholder="settings.projects.path_placeholder" placeholder="/Users/me/projects/quietdesk">
           </label>
-          <label>Description
-            <input id="npDescription" type="text" placeholder="optional">
+          <label><span data-i18n="settings.projects.description_label">Description</span>
+            <input id="npDescription" type="text" data-i18n-placeholder="settings.projects.description_placeholder_optional" placeholder="optional">
           </label>
-          <label>Hints (JSON: repos / channels)
+          <label><span data-i18n="settings.projects.hints_label">Hints (JSON: repos / channels)</span>
             <textarea id="npHints" rows="3">{}</textarea>
           </label>
-          <button type="submit">Add project</button>
+          <button type="submit" data-i18n="settings.projects.add_button">Add project</button>
         </form>
 
-        <h3>Vacation mode: auto-closed while away</h3>
-        <p class="settings-hint">Tasks the conservative auto-close resolved on their own while a
+        <h3 data-i18n="settings.projects.vacation_heading">Vacation mode: auto-closed while away</h3>
+        <p class="settings-hint" data-i18n="settings.projects.vacation_hint">Tasks the conservative auto-close resolved on their own while a
           project was muted (never a task someone asked you personally to decide/confirm) — every
           one is reversible.</p>
         <div id="autoClosedTasksList" class="settings-list">
-          <p class="empty-hint">Loading…</p>
+          <p class="empty-hint" data-i18n="settings.projects.auto_closed_loading">Loading…</p>
         </div>
       </section>
 
       <section id="tab-notifications" class="settings-section" hidden>
-        <h2>Notifications</h2>
+        <h2 data-i18n="settings.notifications.heading">Notifications</h2>
         <form id="notifForm" class="settings-form">
-          <label>Urgency threshold (1-3)
+          <label><span data-i18n="settings.notifications.threshold_label">Urgency threshold (1-3)</span>
             <input id="notifThreshold" type="number" min="1" max="3" step="1">
           </label>
           <label class="checkbox-label">
             <input id="notifProdAlways" type="checkbox">
-            Always notify for a prod incident / action_required, regardless of urgency
+            <span data-i18n="settings.notifications.prod_always_label">Always notify for a prod incident / action_required, regardless of urgency</span>
           </label>
-          <button type="submit">Save</button>
+          <button type="submit" data-i18n="settings.notifications.save_button">Save</button>
         </form>
       </section>
 
       <section id="tab-prompt" class="settings-section" hidden>
-        <h2>Prompt inspector</h2>
-        <p class="settings-hint">
+        <h2 data-i18n="settings.prompt.heading">Prompt inspector</h2>
+        <p class="settings-hint" data-i18n="settings.prompt.hint">
           Every automatically-added component (a few-shot example, a sender/channel prior) is
           its own row, linked to the correction that produced it (SPEC.md §6). Nothing is
           silently folded into the live prompt.
         </p>
 
         <div class="prompt-toolbar">
-          <label class="inline-field">Prompt
+          <label class="inline-field"><span data-i18n="settings.prompt.select_label">Prompt</span>
             <select id="promptNameSelect">
               <option value="classifier">classifier</option>
               <option value="router">router</option>
@@ -121,39 +123,40 @@
         </div>
 
         <div id="promptComponentsList" class="settings-list">
-          <p class="empty-hint">Loading…</p>
+          <p class="empty-hint" data-i18n="settings.prompt.loading">Loading…</p>
         </div>
 
         <details id="promptPreviewDetails" class="prompt-preview">
-          <summary>Current assembled prompt</summary>
+          <summary data-i18n="settings.prompt.preview_summary">Current assembled prompt</summary>
           <div class="prompt-preview-toolbar">
-            <button type="button" id="promptPreviewRefreshBtn" class="secondary">Refresh</button>
+            <button type="button" id="promptPreviewRefreshBtn" class="secondary" data-i18n="settings.prompt.preview_refresh_button">Refresh</button>
           </div>
-          <pre id="promptPreviewText" class="prompt-preview-text">(not loaded yet — expand to load)</pre>
+          <pre id="promptPreviewText" class="prompt-preview-text" data-i18n="settings.prompt.preview_placeholder">(not loaded yet — expand to load)</pre>
         </details>
 
-        <h3>Replay against recent threads</h3>
-        <p class="settings-hint">
+        <h3 data-i18n="settings.prompt.replay_heading">Replay against recent threads</h3>
+        <p class="settings-hint" data-i18n="settings.prompt.replay_hint">
           Re-runs the last threads through the live LLM with the current component set (minus
           anything disabled above) and diffs the result — this is a real network round trip and
           can take a while.
         </p>
-        <button type="button" id="replayBtn">Replay against recent threads</button>
+        <button type="button" id="replayBtn" data-i18n="settings.prompt.replay_button">Replay against recent threads</button>
         <div id="replayResults" class="replay-results"></div>
 
-        <h3>Review suggestions</h3>
-        <p class="settings-hint">
+        <h3 data-i18n="settings.prompt.review_heading">Review suggestions</h3>
+        <p class="settings-hint" data-i18n="settings.prompt.review_hint">
           v2 self-review: proposed prompt components not yet applied. Accepting one creates a
           real component (source_correction_id preserved); dismissing just clears it from this
           view — nothing is persisted as "rejected".
         </p>
-        <button type="button" id="reviewSuggestionsBtn" class="secondary">Review suggestions</button>
+        <button type="button" id="reviewSuggestionsBtn" class="secondary" data-i18n="settings.prompt.review_button">Review suggestions</button>
         <div id="selfReviewList" class="settings-list"></div>
       </section>
 
     </main>
   </div>
 
+  <script src="/static/i18n.js"></script>
   <script src="/static/settings.js"></script>
 </body>
 </html>

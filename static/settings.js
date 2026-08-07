@@ -82,14 +82,16 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 
 // --- Sources -------------------------------------------------------------------
 
-const CLAUDE_MODES = [
-  ["auto", "Auto"],
-  ["on_demand", "On demand"],
-  ["private", "Private"],
+// Labels resolved at render time (not module-load time) so they always
+// reflect the currently-loaded locale catalogue.
+const CLAUDE_MODE_KEYS = [
+  ["auto", "task.claude_mode_auto"],
+  ["on_demand", "task.claude_mode_on_demand"],
+  ["private", "settings.sources.claude_mode_private_plain"],
 ];
 
 function buildProjectSelectOptions(selectedId) {
-  let html = `<option value="" ${!selectedId ? "selected" : ""}>None</option>`;
+  let html = `<option value="" ${!selectedId ? "selected" : ""}>${escapeHtml(t("common.none"))}</option>`;
   for (const p of state.projects) {
     html += `<option value="${escapeHtml(p.id)}" ${p.id === selectedId ? "selected" : ""}>${escapeHtml(p.name)}</option>`;
   }
@@ -100,7 +102,7 @@ function renderSources(sources) {
   const container = document.getElementById("sourcesList");
   container.innerHTML = "";
   if (!sources.length) {
-    container.innerHTML = '<p class="empty-hint">No sources configured.</p>';
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.sources.none"))}</p>`;
     return;
   }
   for (const src of sources) {
@@ -131,9 +133,9 @@ function renderSources(sources) {
     identity.className = "settings-row-sub settings-row-identity";
     if (src.identity) {
       const label = src.identity.display_name || src.identity.external_id;
-      identity.textContent = `Connected as ${label}`;
+      identity.textContent = t("settings.sources.connected_as", { name: label });
     } else {
-      identity.textContent = "Identity not resolved yet";
+      identity.textContent = t("settings.sources.identity_unresolved");
       identity.classList.add("settings-row-identity-unresolved");
     }
     main.appendChild(identity);
@@ -149,14 +151,14 @@ function renderSources(sources) {
     enabledInput.checked = !!src.enabled;
     enabledInput.addEventListener("change", () => patchSource(src.id, { enabled: enabledInput.checked }));
     enabledLabel.appendChild(enabledInput);
-    enabledLabel.appendChild(document.createTextNode("Enabled"));
+    enabledLabel.appendChild(document.createTextNode(t("settings.sources.enabled_label")));
     controls.appendChild(enabledLabel);
 
     const modeSelect = document.createElement("select");
-    for (const [value, label] of CLAUDE_MODES) {
+    for (const [value, labelKey] of CLAUDE_MODE_KEYS) {
       const opt = document.createElement("option");
       opt.value = value;
-      opt.textContent = label;
+      opt.textContent = t(labelKey);
       if (src.default_claude_mode === value) opt.selected = true;
       modeSelect.appendChild(opt);
     }
@@ -180,9 +182,9 @@ function renderSources(sources) {
 async function patchSource(id, fields) {
   try {
     await patchJSON(`/api/sources/${encodeURIComponent(id)}`, fields);
-    showToast("Saved.");
+    showToast(t("settings.sources.saved_toast"));
   } catch (err) {
-    showToast(`Could not save: ${err.message}`);
+    showToast(t("settings.sources.save_failed_toast", { error: err.message }));
   }
 }
 
@@ -192,7 +194,7 @@ async function loadSources() {
     const sources = await getJSON("/api/sources");
     renderSources(sources);
   } catch (err) {
-    container.innerHTML = `<p class="empty-hint">Could not load sources: ${escapeHtml(err.message)}</p>`;
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.sources.load_failed", { error: err.message }))}</p>`;
   }
 }
 
@@ -209,13 +211,15 @@ async function loadSources() {
 // field *names* are authoritative (GET /api/sources/kinds), this is just
 // presentation (text vs number vs comma-separated list) so a paste-token
 // form doesn't need one bespoke layout per kind.
+// `labelKey` is resolved via t() at render time, not here, so it always
+// reflects the currently-loaded locale catalogue.
 const SOURCE_FIELD_KIND = {
-  token: { type: "text", label: "Token" },
-  channel_ids: { type: "list_str", label: "Channel IDs (comma-separated)" },
-  api_id: { type: "number", label: "api_id (from my.telegram.org)" },
-  api_hash: { type: "text", label: "api_hash" },
-  session_path: { type: "text", label: "Session file path (from scripts/auth_telegram.py)" },
-  dialog_ids: { type: "list_num", label: "Dialog IDs (comma-separated)" },
+  token: { type: "text", labelKey: "settings.sources.field_token" },
+  channel_ids: { type: "list_str", labelKey: "settings.sources.field_channel_ids" },
+  api_id: { type: "number", labelKey: "settings.sources.field_api_id" },
+  api_hash: { type: "text", labelKey: "settings.sources.field_api_hash" },
+  session_path: { type: "text", labelKey: "settings.sources.field_session_path" },
+  dialog_ids: { type: "list_num", labelKey: "settings.sources.field_dialog_ids" },
 };
 
 const DEFAULT_OAUTH_POLL_INTERVAL_MS = 5000;
@@ -245,7 +249,7 @@ function renderSourceKindPicker() {
   const container = document.getElementById("addSourceKindPicker");
   container.innerHTML = "";
   if (!addSourceState.kinds.length) {
-    container.innerHTML = '<p class="empty-hint">No addable source kinds found.</p>';
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.sources.kinds_none"))}</p>`;
     return;
   }
   for (const k of addSourceState.kinds) {
@@ -282,17 +286,19 @@ function renderPasteTokenForm(container, kindInfo) {
   const nameInput = document.createElement("input");
   nameInput.type = "text";
   nameInput.required = true;
-  nameInput.placeholder = `e.g. ${kindInfo.kind} — team`;
-  form.appendChild(labeled("Display name", nameInput));
+  nameInput.placeholder = t("settings.sources.display_name_placeholder", { kind: kindInfo.kind });
+  form.appendChild(labeled(t("settings.sources.display_name_label"), nameInput));
 
   const fieldInputs = {};
   for (const field of kindInfo.required_config_fields) {
-    const spec = SOURCE_FIELD_KIND[field] || { type: "text", label: field };
+    const spec = SOURCE_FIELD_KIND[field];
+    const label = spec ? t(spec.labelKey) : field;
+    const type = spec ? spec.type : "text";
     const input = document.createElement("input");
-    input.type = spec.type === "number" ? "number" : "text";
+    input.type = type === "number" ? "number" : "text";
     input.required = true;
-    fieldInputs[field] = { input, type: spec.type };
-    form.appendChild(labeled(spec.label, input));
+    fieldInputs[field] = { input, type };
+    form.appendChild(labeled(label, input));
   }
 
   const errorEl = document.createElement("p");
@@ -302,7 +308,7 @@ function renderPasteTokenForm(container, kindInfo) {
 
   const submitBtn = document.createElement("button");
   submitBtn.type = "submit";
-  submitBtn.textContent = "Add source";
+  submitBtn.textContent = t("settings.sources.add_source_button");
   form.appendChild(submitBtn);
 
   form.addEventListener("submit", async (e) => {
@@ -318,11 +324,11 @@ function renderPasteTokenForm(container, kindInfo) {
         display_name: nameInput.value.trim(),
         config,
       });
-      showToast("Source added.");
+      showToast(t("settings.sources.source_added_toast"));
       form.reset();
       await loadSources();
     } catch (err) {
-      errorEl.textContent = `Could not add source: ${err.message}`;
+      errorEl.textContent = t("settings.sources.add_source_failed", { error: err.message });
       errorEl.hidden = false;
     }
   });
@@ -337,25 +343,25 @@ function renderOauthDeviceForm(container, kindInfo) {
   const nameInput = document.createElement("input");
   nameInput.type = "text";
   nameInput.required = true;
-  nameInput.placeholder = `e.g. Work ${kindInfo.kind}`;
-  form.appendChild(labeled("Display name", nameInput));
+  nameInput.placeholder = t("settings.sources.display_name_placeholder_oauth", { kind: kindInfo.kind });
+  form.appendChild(labeled(t("settings.sources.display_name_label"), nameInput));
 
   const clientIdInput = document.createElement("input");
   clientIdInput.type = "text";
   clientIdInput.required = true;
-  form.appendChild(labeled("Azure app client_id", clientIdInput));
+  form.appendChild(labeled(t("settings.sources.azure_client_id_label"), clientIdInput));
 
   const tenantIdInput = document.createElement("input");
   tenantIdInput.type = "text";
   tenantIdInput.value = "common";
-  form.appendChild(labeled("tenant_id (or 'common')", tenantIdInput));
+  form.appendChild(labeled(t("settings.sources.tenant_id_label"), tenantIdInput));
 
   const statusEl = document.createElement("div");
   statusEl.className = "oauth-status";
 
   const connectBtn = document.createElement("button");
   connectBtn.type = "submit";
-  connectBtn.textContent = "Connect";
+  connectBtn.textContent = t("settings.sources.connect_button");
   form.appendChild(connectBtn);
   form.appendChild(statusEl);
 
@@ -372,11 +378,13 @@ function renderOauthDeviceForm(container, kindInfo) {
       });
       statusEl.innerHTML = "";
       const codeEl = document.createElement("p");
-      codeEl.innerHTML = `Go to <a href="${escapeHtml(start.verification_uri)}" target="_blank" rel="noopener">${escapeHtml(start.verification_uri)}</a> and enter code <strong>${escapeHtml(start.user_code)}</strong>`;
+      const link = `<a href="${escapeHtml(start.verification_uri)}" target="_blank" rel="noopener">${escapeHtml(start.verification_uri)}</a>`;
+      const code = `<strong>${escapeHtml(start.user_code)}</strong>`;
+      codeEl.innerHTML = t("settings.sources.go_to_verification", { url: link, code });
       statusEl.appendChild(codeEl);
       const waitingEl = document.createElement("p");
       waitingEl.className = "empty-hint";
-      waitingEl.textContent = "Waiting for you to authorize…";
+      waitingEl.textContent = t("settings.sources.waiting_authorize");
       statusEl.appendChild(waitingEl);
 
       const intervalMs = (start.interval || 5) * 1000 || DEFAULT_OAUTH_POLL_INTERVAL_MS;
@@ -386,14 +394,19 @@ function renderOauthDeviceForm(container, kindInfo) {
           if (poll.status === "pending") return;
           stopOauthPolling();
           if (poll.status === "error") {
-            waitingEl.textContent = `Sign-in failed: ${poll.error_description || poll.error}`;
+            // poll.error_description / poll.error come straight from
+            // Microsoft's device-code endpoint -- external content, never
+            // translated, only the surrounding phrase is.
+            waitingEl.textContent = t("settings.sources.signin_failed", {
+              error: poll.error_description || poll.error,
+            });
             connectBtn.disabled = false;
             return;
           }
           // success: finalize by creating the source with the persisted
           // token cache path -- POST /api/sources never talks to Microsoft
           // itself, it only stores what oauth/poll already obtained.
-          waitingEl.textContent = "Signed in — saving source…";
+          waitingEl.textContent = t("settings.sources.signed_in_saving");
           await postJSON("/api/sources", {
             kind: kindInfo.kind,
             display_name: nameInput.value.trim(),
@@ -403,19 +416,19 @@ function renderOauthDeviceForm(container, kindInfo) {
               token_cache_path: poll.token_cache_path,
             },
           });
-          showToast("Source added.");
+          showToast(t("settings.sources.source_added_toast"));
           form.reset();
           statusEl.innerHTML = "";
           connectBtn.disabled = false;
           await loadSources();
         } catch (err) {
           stopOauthPolling();
-          waitingEl.textContent = `Could not complete sign-in: ${err.message}`;
+          waitingEl.textContent = t("settings.sources.signin_complete_failed", { error: err.message });
           connectBtn.disabled = false;
         }
       }, intervalMs);
     } catch (err) {
-      statusEl.innerHTML = `<p class="empty-hint">Could not start sign-in: ${escapeHtml(err.message)}</p>`;
+      statusEl.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.sources.signin_start_failed", { error: err.message }))}</p>`;
       connectBtn.disabled = false;
     }
   });
@@ -429,7 +442,7 @@ async function loadSourceKinds() {
     addSourceState.kinds = await getJSON("/api/sources/kinds");
     renderSourceKindPicker();
   } catch (err) {
-    container.innerHTML = `<p class="empty-hint">Could not load source kinds: ${escapeHtml(err.message)}</p>`;
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.sources.kinds_load_failed", { error: err.message }))}</p>`;
   }
 }
 
@@ -459,13 +472,11 @@ document.getElementById("requestIntegrationForm").addEventListener("submit", asy
     e.target.reset();
     const p = document.createElement("p");
     p.className = "empty-hint";
-    p.innerHTML =
-      `Requested — Claude is now writing this plugin under task <code>${escapeHtml(resp.task_id)}</code>. ` +
-      `Open the <a href="/">Inbox</a> to watch it work.`;
+    p.innerHTML = t("settings.sources.request_result_html", { task_id: escapeHtml(resp.task_id) });
     resultEl.appendChild(p);
-    showToast("Integration requested.");
+    showToast(t("settings.sources.request_requested_toast"));
   } catch (err) {
-    resultEl.innerHTML = `<p class="empty-hint">Could not request integration: ${escapeHtml(err.message)}</p>`;
+    resultEl.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.sources.request_failed", { error: err.message }))}</p>`;
   } finally {
     submitBtn.disabled = false;
   }
@@ -498,20 +509,20 @@ async function muteProject(projectId, mutedUntilIso) {
     await postJSON(`/api/projects/${encodeURIComponent(projectId)}/mute`, {
       muted_until: mutedUntilIso,
     });
-    showToast(`Muted until ${formatDateTime(mutedUntilIso)}.`);
+    showToast(t("settings.projects.mute_success_toast", { when: formatDateTime(mutedUntilIso) }));
     await loadProjects();
   } catch (err) {
-    showToast(`Could not mute project: ${err.message}`);
+    showToast(t("settings.projects.mute_failed_toast", { error: err.message }));
   }
 }
 
 async function unmuteProject(projectId) {
   try {
     await postJSON(`/api/projects/${encodeURIComponent(projectId)}/unmute`, {});
-    showToast("Project unmuted.");
+    showToast(t("settings.projects.unmute_success_toast"));
     await loadProjects();
   } catch (err) {
-    showToast(`Could not unmute project: ${err.message}`);
+    showToast(t("settings.projects.unmute_failed_toast", { error: err.message }));
   }
 }
 
@@ -522,21 +533,21 @@ function buildMuteControls(p) {
   const status = document.createElement("span");
   status.className = "mute-status" + (isProjectMuted(p) ? " mute-status-active" : "");
   status.textContent = isProjectMuted(p)
-    ? `\u{1F634} Vacation mode: muted until ${formatDateTime(p.muted_until)}`
-    : "Vacation mode: not muted";
+    ? t("settings.projects.mute_status_active", { when: formatDateTime(p.muted_until) })
+    : t("settings.projects.mute_status_inactive");
   wrap.appendChild(status);
 
   const week1Btn = document.createElement("button");
   week1Btn.type = "button";
   week1Btn.className = "secondary";
-  week1Btn.textContent = "Mute 1 week";
+  week1Btn.textContent = t("settings.projects.mute_1week");
   week1Btn.addEventListener("click", () => muteProject(p.id, isoDaysFromNow(7)));
   wrap.appendChild(week1Btn);
 
   const week2Btn = document.createElement("button");
   week2Btn.type = "button";
   week2Btn.className = "secondary";
-  week2Btn.textContent = "Mute 2 weeks";
+  week2Btn.textContent = t("settings.projects.mute_2weeks");
   week2Btn.addEventListener("click", () => muteProject(p.id, isoDaysFromNow(14)));
   wrap.appendChild(week2Btn);
 
@@ -548,10 +559,10 @@ function buildMuteControls(p) {
   const untilBtn = document.createElement("button");
   untilBtn.type = "button";
   untilBtn.className = "secondary";
-  untilBtn.textContent = "Mute until…";
+  untilBtn.textContent = t("settings.projects.mute_until");
   untilBtn.addEventListener("click", () => {
     if (!dateInput.value) {
-      showToast("Pick a date first.");
+      showToast(t("settings.projects.mute_pick_date_toast"));
       return;
     }
     muteProject(p.id, new Date(`${dateInput.value}T23:59:59Z`).toISOString());
@@ -561,7 +572,7 @@ function buildMuteControls(p) {
   if (isProjectMuted(p)) {
     const unmuteBtn = document.createElement("button");
     unmuteBtn.type = "button";
-    unmuteBtn.textContent = "Unmute now";
+    unmuteBtn.textContent = t("settings.projects.unmute_button");
     unmuteBtn.addEventListener("click", () => unmuteProject(p.id));
     wrap.appendChild(unmuteBtn);
   }
@@ -573,7 +584,7 @@ function renderProjects(projects) {
   const container = document.getElementById("projectsList");
   container.innerHTML = "";
   if (!projects.length) {
-    container.innerHTML = '<p class="empty-hint">No projects yet.</p>';
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.projects.none"))}</p>`;
     return;
   }
   for (const p of projects) {
@@ -594,7 +605,7 @@ function renderProjects(projects) {
     descInput.type = "text";
     descInput.value = p.description || "";
     descInput.className = "proj-desc";
-    descInput.placeholder = "description";
+    descInput.placeholder = t("settings.projects.description_placeholder_short");
 
     const hintsArea = document.createElement("textarea");
     hintsArea.rows = 2;
@@ -603,10 +614,10 @@ function renderProjects(projects) {
 
     const fieldsWrap = document.createElement("div");
     fieldsWrap.className = "project-fields";
-    fieldsWrap.appendChild(labeled("Name", nameInput));
-    fieldsWrap.appendChild(labeled("Path", pathInput));
-    fieldsWrap.appendChild(labeled("Description", descInput));
-    fieldsWrap.appendChild(labeled("Hints (JSON)", hintsArea));
+    fieldsWrap.appendChild(labeled(t("settings.projects.name_label"), nameInput));
+    fieldsWrap.appendChild(labeled(t("settings.projects.path_label"), pathInput));
+    fieldsWrap.appendChild(labeled(t("settings.projects.description_label"), descInput));
+    fieldsWrap.appendChild(labeled(t("settings.projects.hints_label_short"), hintsArea));
     row.appendChild(fieldsWrap);
 
     row.appendChild(buildMuteControls(p));
@@ -615,13 +626,13 @@ function renderProjects(projects) {
     actions.className = "settings-row-controls";
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
-    saveBtn.textContent = "Save";
+    saveBtn.textContent = t("settings.projects.save_button");
     saveBtn.addEventListener("click", async () => {
       let hints;
       try {
         hints = JSON.parse(hintsArea.value || "{}");
       } catch {
-        showToast("Hints must be valid JSON.");
+        showToast(t("settings.projects.hints_invalid_toast"));
         return;
       }
       try {
@@ -631,25 +642,25 @@ function renderProjects(projects) {
           description: descInput.value,
           hints,
         });
-        showToast("Project saved.");
+        showToast(t("settings.projects.saved_toast"));
         await loadProjects();
       } catch (err) {
-        showToast(`Could not save project: ${err.message}`);
+        showToast(t("settings.projects.save_failed_toast", { error: err.message }));
       }
     });
     const deleteBtn = document.createElement("button");
     deleteBtn.type = "button";
     deleteBtn.className = "secondary";
-    deleteBtn.textContent = "Delete";
+    deleteBtn.textContent = t("settings.projects.delete_button");
     deleteBtn.addEventListener("click", async () => {
-      if (!confirm(`Delete project "${p.name}"?`)) return;
+      if (!confirm(t("settings.projects.delete_confirm", { name: p.name }))) return;
       try {
         await deleteJSON(`/api/projects/${encodeURIComponent(p.id)}`);
-        showToast("Project deleted.");
+        showToast(t("settings.projects.deleted_toast"));
         await loadProjects();
         await loadSources(); // source rows reference project ids in a <select>
       } catch (err) {
-        showToast(`Could not delete: ${err.message}`);
+        showToast(t("settings.projects.delete_failed_toast", { error: err.message }));
       }
     });
     actions.appendChild(saveBtn);
@@ -677,7 +688,7 @@ async function loadProjects() {
     renderProjects(state.projects);
   } catch (err) {
     state.projects = [];
-    container.innerHTML = `<p class="empty-hint">Could not load projects: ${escapeHtml(err.message)}</p>`;
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.projects.load_failed", { error: err.message }))}</p>`;
   }
 }
 
@@ -693,10 +704,13 @@ function renderAutoClosedTasks(tasks) {
   const container = document.getElementById("autoClosedTasksList");
   container.innerHTML = "";
   if (!tasks.length) {
-    container.innerHTML = '<p class="empty-hint">No auto-closed tasks.</p>';
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.projects.auto_closed_none"))}</p>`;
     return;
   }
-  for (const t of tasks) {
+  // NOTE: loop variable deliberately named `task`, not `t` -- `t` is the
+  // global translate function and a same-named loop variable would shadow
+  // it for the rest of this block.
+  for (const task of tasks) {
     const row = document.createElement("div");
     row.className = "settings-row";
 
@@ -704,12 +718,18 @@ function renderAutoClosedTasks(tasks) {
     main.className = "settings-row-main";
     const title = document.createElement("div");
     title.className = "settings-row-title";
-    title.textContent = t.title;
+    title.textContent = task.title;
     main.appendChild(title);
     const sub = document.createElement("div");
     sub.className = "settings-row-sub";
-    const projectBit = t.project_name ? `${t.project_name} · ` : "";
-    sub.textContent = `${projectBit}${t.auto_closed_reason} (closed ${formatDateTime(t.auto_closed_at)})`;
+    // task.auto_closed_reason is a Python-generated string (out-of-scope,
+    // see main.py's `_maybe_auto_close_task`) -- only the surrounding
+    // phrase is translated.
+    sub.textContent = t("settings.projects.auto_closed_reason_line", {
+      project: task.project_name ? `${task.project_name} · ` : "",
+      reason: task.auto_closed_reason,
+      when: formatDateTime(task.auto_closed_at),
+    });
     main.appendChild(sub);
     row.appendChild(main);
 
@@ -717,14 +737,14 @@ function renderAutoClosedTasks(tasks) {
     controls.className = "settings-row-controls";
     const reopenBtn = document.createElement("button");
     reopenBtn.type = "button";
-    reopenBtn.textContent = "Reopen";
+    reopenBtn.textContent = t("settings.projects.auto_closed_reopen_button");
     reopenBtn.addEventListener("click", async () => {
       try {
-        await postJSON(`/api/tasks/${encodeURIComponent(t.id)}/reopen`, {});
-        showToast("Task reopened.");
+        await postJSON(`/api/tasks/${encodeURIComponent(task.id)}/reopen`, {});
+        showToast(t("settings.projects.auto_closed_reopen_success"));
         await loadAutoClosedTasks();
       } catch (err) {
-        showToast(`Could not reopen: ${err.message}`);
+        showToast(t("settings.projects.auto_closed_reopen_failed", { error: err.message }));
       }
     });
     controls.appendChild(reopenBtn);
@@ -740,7 +760,7 @@ async function loadAutoClosedTasks() {
     const tasks = await getJSON("/api/tasks/auto_closed");
     renderAutoClosedTasks(tasks);
   } catch (err) {
-    container.innerHTML = `<p class="empty-hint">Could not load auto-closed tasks: ${escapeHtml(err.message)}</p>`;
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.projects.auto_closed_load_failed", { error: err.message }))}</p>`;
   }
 }
 
@@ -753,19 +773,19 @@ document.getElementById("newProjectForm").addEventListener("submit", async (e) =
   try {
     hints = JSON.parse(document.getElementById("npHints").value || "{}");
   } catch {
-    showToast("Hints must be valid JSON.");
+    showToast(t("settings.projects.hints_invalid_toast"));
     return;
   }
   if (!name || !path) return;
   try {
     await postJSON("/api/projects", { name, path, description, hints });
-    showToast("Project added.");
+    showToast(t("settings.projects.added_toast"));
     document.getElementById("newProjectForm").reset();
     document.getElementById("npHints").value = "{}";
     await loadProjects();
     await loadSources();
   } catch (err) {
-    showToast(`Could not add project: ${err.message}`);
+    showToast(t("settings.projects.add_failed_toast", { error: err.message }));
   }
 });
 
@@ -778,7 +798,7 @@ async function loadNotifications() {
     document.getElementById("notifThreshold").value = n.urgency_threshold ?? 3;
     document.getElementById("notifProdAlways").checked = !!n.prod_action_required_always_notifies;
   } catch (err) {
-    showToast(`Could not load notification config: ${err.message}`);
+    showToast(t("settings.notifications.load_failed_toast", { error: err.message }));
   }
 }
 
@@ -788,9 +808,9 @@ document.getElementById("notifForm").addEventListener("submit", async (e) => {
   const prod_action_required_always_notifies = document.getElementById("notifProdAlways").checked;
   try {
     await patchJSON("/api/config", { notifications: { urgency_threshold, prod_action_required_always_notifies } });
-    showToast("Notification settings saved.");
+    showToast(t("settings.notifications.saved_toast"));
   } catch (err) {
-    showToast(`Could not save: ${err.message}`);
+    showToast(t("settings.notifications.save_failed_toast", { error: err.message }));
   }
 });
 
@@ -807,7 +827,7 @@ function renderPromptComponents(components) {
   const container = document.getElementById("promptComponentsList");
   container.innerHTML = "";
   if (!components.length) {
-    container.innerHTML = '<p class="empty-hint">No prompt components yet.</p>';
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.prompt.none"))}</p>`;
     return;
   }
   for (const c of components) {
@@ -828,18 +848,18 @@ function renderPromptComponents(components) {
     if (!c.enabled) {
       const disabledBadge = document.createElement("span");
       disabledBadge.className = "status-badge status-error";
-      disabledBadge.textContent = "disabled";
+      disabledBadge.textContent = t("settings.prompt.disabled_chip");
       title.appendChild(disabledBadge);
     }
     if (c.source_correction_id) {
       const corrChip = document.createElement("span");
       corrChip.className = "chip";
-      corrChip.textContent = `from correction #${c.source_correction_id}`;
+      corrChip.textContent = t("settings.prompt.from_correction_chip", { id: c.source_correction_id });
       title.appendChild(corrChip);
     } else {
       const baseChip = document.createElement("span");
       baseChip.className = "chip";
-      baseChip.textContent = "base";
+      baseChip.textContent = t("settings.prompt.base_chip");
       title.appendChild(baseChip);
     }
     main.appendChild(title);
@@ -852,7 +872,7 @@ function renderPromptComponents(components) {
     if (c.created_at) {
       const sub = document.createElement("div");
       sub.className = "settings-row-sub";
-      sub.textContent = `created ${c.created_at}`;
+      sub.textContent = t("settings.prompt.created_at", { when: c.created_at });
       main.appendChild(sub);
     }
     row.appendChild(main);
@@ -868,13 +888,13 @@ function renderPromptComponents(components) {
       enabledInput.checked = !!c.enabled;
       enabledInput.addEventListener("change", () => togglePromptComponent(c.id, enabledInput.checked));
       enabledLabel.appendChild(enabledInput);
-      enabledLabel.appendChild(document.createTextNode("Enabled"));
+      enabledLabel.appendChild(document.createTextNode(t("settings.prompt.enabled_label")));
       controls.appendChild(enabledLabel);
 
       const deleteBtn = document.createElement("button");
       deleteBtn.type = "button";
       deleteBtn.className = "secondary";
-      deleteBtn.textContent = "Delete";
+      deleteBtn.textContent = t("settings.prompt.delete_button");
       deleteBtn.addEventListener("click", () => deletePromptComponent(c.id));
       controls.appendChild(deleteBtn);
 
@@ -887,7 +907,7 @@ function renderPromptComponents(components) {
 
 async function loadPromptComponents() {
   const container = document.getElementById("promptComponentsList");
-  container.innerHTML = '<p class="empty-hint">Loading…</p>';
+  container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.prompt.loading"))}</p>`;
   try {
     state.promptComponents = await getJSON(
       `/api/prompt_components?prompt_name=${encodeURIComponent(state.promptName)}`
@@ -895,42 +915,42 @@ async function loadPromptComponents() {
     renderPromptComponents(state.promptComponents);
   } catch (err) {
     state.promptComponents = [];
-    container.innerHTML = `<p class="empty-hint">Could not load prompt components: ${escapeHtml(err.message)}</p>`;
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.prompt.load_failed", { error: err.message }))}</p>`;
   }
 }
 
 async function togglePromptComponent(id, enabled) {
   try {
     await patchJSON(`/api/prompt_components/${encodeURIComponent(id)}`, { enabled });
-    showToast("Saved.");
+    showToast(t("settings.prompt.saved_toast"));
     const comp = state.promptComponents.find((c) => c.id === id);
     if (comp) comp.enabled = enabled;
     renderPromptComponents(state.promptComponents);
   } catch (err) {
-    showToast(`Could not update: ${err.message}`);
+    showToast(t("settings.prompt.update_failed_toast", { error: err.message }));
     await loadPromptComponents();
   }
 }
 
 async function deletePromptComponent(id) {
-  if (!confirm("Delete this prompt component? This cannot be undone.")) return;
+  if (!confirm(t("settings.prompt.delete_confirm"))) return;
   try {
     await deleteJSON(`/api/prompt_components/${encodeURIComponent(id)}`);
-    showToast("Deleted.");
+    showToast(t("settings.prompt.deleted_toast"));
     await loadPromptComponents();
   } catch (err) {
-    showToast(`Could not delete: ${err.message}`);
+    showToast(t("settings.prompt.delete_failed_toast", { error: err.message }));
   }
 }
 
 async function loadPromptPreview() {
   const pre = document.getElementById("promptPreviewText");
-  pre.textContent = "Loading…";
+  pre.textContent = t("settings.prompt.preview_loading");
   try {
     const data = await getJSON(`/api/prompt_components/preview?prompt_name=${encodeURIComponent(state.promptName)}`);
-    pre.textContent = data.prompt_text || "(empty)";
+    pre.textContent = data.prompt_text || t("settings.prompt.preview_empty");
   } catch (err) {
-    pre.textContent = `Could not load preview: ${err.message}`;
+    pre.textContent = t("settings.prompt.preview_failed", { error: err.message });
   }
 }
 
@@ -953,14 +973,14 @@ document.getElementById("promptNameSelect").addEventListener("change", (e) => {
 function renderReplayResults(rows) {
   const resultsEl = document.getElementById("replayResults");
   if (!rows.length) {
-    resultsEl.innerHTML = '<p class="empty-hint">No threads to replay.</p>';
+    resultsEl.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.prompt.replay_none"))}</p>`;
     return;
   }
   const wrap = document.createElement("div");
   wrap.className = "replay-table-wrap";
   const table = document.createElement("table");
   table.className = "replay-table";
-  table.innerHTML = "<thead><tr><th>Thread</th><th>Before</th><th>After</th></tr></thead>";
+  table.innerHTML = `<thead><tr><th>${escapeHtml(t("settings.prompt.replay_table_thread"))}</th><th>${escapeHtml(t("settings.prompt.replay_table_before"))}</th><th>${escapeHtml(t("settings.prompt.replay_table_after"))}</th></tr></thead>`;
   const tbody = document.createElement("tbody");
   for (const r of rows) {
     const tr = document.createElement("tr");
@@ -970,7 +990,7 @@ function renderReplayResults(rows) {
     if (r.changed) {
       const badge = document.createElement("span");
       badge.className = "status-badge status-error";
-      badge.textContent = "changed";
+      badge.textContent = t("settings.prompt.replay_changed_badge");
       tdThread.appendChild(document.createElement("br"));
       tdThread.appendChild(badge);
     }
@@ -999,9 +1019,8 @@ document.getElementById("replayBtn").addEventListener("click", async () => {
   const disabledIds = state.promptComponents.filter((c) => !c.enabled).map((c) => c.id);
   btn.disabled = true;
   const originalLabel = btn.textContent;
-  btn.textContent = "Replaying…";
-  resultsEl.innerHTML =
-    '<p class="empty-hint">Running replay against recent threads — this calls a live LLM per thread and can take a while…</p>';
+  btn.textContent = t("settings.prompt.replay_running");
+  resultsEl.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.prompt.replay_progress"))}</p>`;
   try {
     const rows = await postJSON("/api/prompt_components/replay", {
       prompt_name: state.promptName,
@@ -1009,7 +1028,7 @@ document.getElementById("replayBtn").addEventListener("click", async () => {
     });
     renderReplayResults(rows);
   } catch (err) {
-    resultsEl.innerHTML = `<p class="empty-hint">Replay failed: ${escapeHtml(err.message)}</p>`;
+    resultsEl.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.prompt.replay_failed", { error: err.message }))}</p>`;
   } finally {
     btn.disabled = false;
     btn.textContent = originalLabel;
@@ -1022,7 +1041,7 @@ function renderSelfReviewProposals() {
   const container = document.getElementById("selfReviewList");
   container.innerHTML = "";
   if (!state.selfReviewProposals.length) {
-    container.innerHTML = '<p class="empty-hint">No suggestions right now.</p>';
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.prompt.review_none"))}</p>`;
     return;
   }
   state.selfReviewProposals.forEach((proposal, idx) => {
@@ -1051,7 +1070,7 @@ function renderSelfReviewProposals() {
         const chip = document.createElement("span");
         chip.className = "chip";
         chip.style.marginRight = "0.3rem";
-        chip.textContent = `correction #${id}`;
+        chip.textContent = t("settings.prompt.correction_chip", { id });
         chips.appendChild(chip);
       }
       main.appendChild(chips);
@@ -1062,7 +1081,7 @@ function renderSelfReviewProposals() {
     controls.className = "settings-row-controls";
     const acceptBtn = document.createElement("button");
     acceptBtn.type = "button";
-    acceptBtn.textContent = "Accept";
+    acceptBtn.textContent = t("settings.prompt.accept_button");
     acceptBtn.addEventListener("click", async () => {
       try {
         await postJSON("/api/prompt_components", {
@@ -1071,18 +1090,18 @@ function renderSelfReviewProposals() {
           content: proposal.content,
           source_correction_id: (proposal.based_on_correction_ids || [])[0],
         });
-        showToast("Accepted — added as a prompt component.");
+        showToast(t("settings.prompt.accept_success_toast"));
         state.selfReviewProposals.splice(idx, 1);
         renderSelfReviewProposals();
         if (proposal.prompt_name === state.promptName) await loadPromptComponents();
       } catch (err) {
-        showToast(`Could not accept: ${err.message}`);
+        showToast(t("settings.prompt.accept_failed_toast", { error: err.message }));
       }
     });
     const dismissBtn = document.createElement("button");
     dismissBtn.type = "button";
     dismissBtn.className = "secondary";
-    dismissBtn.textContent = "Dismiss";
+    dismissBtn.textContent = t("settings.prompt.dismiss_button");
     dismissBtn.addEventListener("click", () => {
       // ephemeral proposal — no backend call, just clear it from this view
       state.selfReviewProposals.splice(idx, 1);
@@ -1098,18 +1117,68 @@ function renderSelfReviewProposals() {
 
 document.getElementById("reviewSuggestionsBtn").addEventListener("click", async () => {
   const container = document.getElementById("selfReviewList");
-  container.innerHTML = '<p class="empty-hint">Loading…</p>';
+  container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.prompt.review_loading"))}</p>`;
   try {
     state.selfReviewProposals = await getJSON("/api/self_review");
     renderSelfReviewProposals();
   } catch (err) {
-    container.innerHTML = `<p class="empty-hint">Could not load suggestions: ${escapeHtml(err.message)}</p>`;
+    container.innerHTML = `<p class="empty-hint">${escapeHtml(t("settings.prompt.review_load_failed", { error: err.message }))}</p>`;
   }
 });
+
+// --- Locale picker (SPEC.md §8: user-selectable UI locale) ------------------
+//
+// Sourced from static/locales/registry.json (the single place a new locale's
+// metadata is registered, distinct from its catalogue file). Selecting a
+// locale PATCHes /api/config and reloads the page -- a full reload to apply
+// the new locale is acceptable and honest (no daemon restart needed).
+
+async function loadLocalePicker() {
+  const container = document.getElementById("localePicker");
+  if (!container) return;
+  let registry;
+  try {
+    registry = await fetch("/static/locales/registry.json").then((r) => r.json());
+  } catch {
+    return; // non-critical UI chrome -- degrade to no picker rather than crash
+  }
+  let current = "en";
+  try {
+    current = (await getJSON("/api/config")).locale || "en";
+  } catch {
+    // keep default
+  }
+  container.innerHTML = "";
+  const label = document.createElement("label");
+  label.className = "inline-field locale-picker-label";
+  const span = document.createElement("span");
+  span.textContent = t("settings.locale.label");
+  label.appendChild(span);
+  const select = document.createElement("select");
+  for (const entry of registry) {
+    const opt = document.createElement("option");
+    opt.value = entry.code;
+    opt.textContent = entry.name;
+    if (entry.code === current) opt.selected = true;
+    select.appendChild(opt);
+  }
+  select.addEventListener("change", async () => {
+    try {
+      await patchJSON("/api/config", { locale: select.value });
+      window.location.reload();
+    } catch (err) {
+      showToast(t("settings.sources.save_failed_toast", { error: err.message }));
+    }
+  });
+  label.appendChild(select);
+  container.appendChild(label);
+}
 
 // --- boot ----------------------------------------------------------------------
 
 async function boot() {
+  await I18N.ready; // catalogues loaded (and locale resolved) before any render
+  await loadLocalePicker();
   await loadProjects();
   await loadSources();
   await loadSourceKinds();

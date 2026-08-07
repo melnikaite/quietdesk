@@ -487,6 +487,19 @@ plus vacation-mode mute controls and the auto-closed-tasks list, §7.3),
 OAuth/device-code connect flow and a classifier/router **Prompt inspector**
 (§6) are designed but not yet built.
 
+**UI localization:** the web UI's chrome (buttons, labels, placeholders,
+toasts, tab names, empty-state hints — never a collected message, drafted
+reply, task/thread title, or anything else from the pipeline's own content,
+which always stays in whatever language it actually is, per CLAUDE.md) is
+localizable via `static/i18n.js` and per-locale catalogues under
+`static/locales/*.json`. English-only today; the active locale is persisted
+server-side in the `settings` key/value table and surfaced through
+`GET/PATCH /api/config`'s `locale` field, with the Settings page's locale
+picker (sourced from `static/locales/registry.json`) driving the PATCH.
+Adding a locale is a catalogue-drop (`static/locales/xx.json`) plus a
+registry entry — `tests/test_locales.py` enforces exact key parity against
+`en.json` so a half-translated locale fails loudly.
+
 **Notifications:** desktop toast via the browser Notification API (works
 identically on macOS/Windows/Linux) **only** for what actually needs
 attention — default threshold: `urgency=3`, or `category in

@@ -121,6 +121,21 @@ the app — watch it work from the Inbox, under the task it creates for itself.
 See [`SPEC.md`](SPEC.md) §12 for how the plugin loader and this flow fit
 together.
 
+## Adding a UI locale
+
+The web UI's chrome (buttons, labels, toasts, tab names — never the messages,
+tasks, or replies it displays, which always stay in whatever language they
+were collected/drafted in) is localizable. English (`en`) is the only locale
+shipped today; adding another one is a catalogue drop + a registry entry:
+
+1. Copy `static/locales/en.json` to `static/locales/xx.json` and translate
+   every value, keeping the exact same nested key structure.
+2. Add `{"code": "xx", "name": "Native name"}` to `static/locales/registry.json`
+   — this is the single source of truth for both the Settings page's locale
+   picker and the backend's `PATCH /api/config` validation.
+3. Run `uv run pytest tests/test_locales.py` — it fails loudly on any missing
+   or stray key, so a half-translated locale can't ship silently.
+
 ## Development
 
 ```sh

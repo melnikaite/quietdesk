@@ -186,29 +186,29 @@ function relativeTime(iso) {
   if (isNaN(d.getTime())) return String(iso);
   const diffMs = Date.now() - d.getTime();
   const min = Math.floor(diffMs / 60000);
-  if (min < 1) return "just now";
-  if (min < 60) return `${min}m ago`;
+  if (min < 1) return t("common.relative_just_now");
+  if (min < 60) return t("common.relative_minutes_ago", { min });
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h ago`;
+  if (hr < 24) return t("common.relative_hours_ago", { hr });
   const day = Math.floor(hr / 24);
-  if (day < 7) return `${day}d ago`;
+  if (day < 7) return t("common.relative_days_ago", { day });
   return formatShortTime(iso);
 }
 
 function claudeModeLabel(mode) {
-  if (mode === "auto") return "Auto";
-  if (mode === "private") return "\u{1F512} Private";
-  return "On demand";
+  if (mode === "auto") return t("task.claude_mode_auto");
+  if (mode === "private") return t("task.claude_mode_private");
+  return t("task.claude_mode_on_demand");
 }
 
 function routeLabel(route) {
   switch (route) {
     case "reply":
-      return "→ reply draft";
+      return t("task.route_reply");
     case "local_query":
-      return "→ Gemma";
+      return t("task.route_local_query");
     case "agent_task":
-      return "→ Claude";
+      return t("task.route_agent_task");
     default:
       return null;
   }
@@ -257,7 +257,7 @@ document.addEventListener("click", (e) => {
   if (state.openPopover && !state.openPopover.contains(e.target)) closeAllPopovers();
 });
 
-function showConfirm(message, { confirmLabel = "OK", cancelLabel = "Cancel" } = {}) {
+function showConfirm(message, { confirmLabel = t("common.ok"), cancelLabel = t("common.cancel") } = {}) {
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
     overlay.className = "modal-overlay";
@@ -322,7 +322,7 @@ function buildTaskRow(task) {
   if (task.claude_mode === "private") {
     const lock = document.createElement("span");
     lock.className = "lock-icon";
-    lock.title = "private — never shared with Claude";
+    lock.title = t("task.lock_icon_title");
     lock.textContent = "\u{1F512}";
     title.appendChild(lock);
   }
@@ -359,14 +359,14 @@ function buildTaskRow(task) {
   const sources = task.sources && task.sources.length ? [...new Set(task.sources)] : [];
   const srcIcon = document.createElement("span");
   srcIcon.className = "source-icon";
-  srcIcon.title = sources.map(sourceLabel).join(", ") || "unknown source";
+  srcIcon.title = sources.map(sourceLabel).join(", ") || t("task.unknown_source");
   srcIcon.textContent = sources.length ? sourceIcon(sources[0]) : "●";
   meta.appendChild(srcIcon);
 
   if (task.new_count > 0) {
     const badge = document.createElement("span");
     badge.className = "new-badge";
-    badge.textContent = `${task.new_count} new`;
+    badge.textContent = t("inbox.new_count", { count: task.new_count });
     meta.appendChild(badge);
   }
 
@@ -401,9 +401,9 @@ function renderInboxList() {
   state.visibleOrder = [];
 
   const sectionDefs = [
-    ["red", "Urgent"],
-    ["yellow", "Today"],
-    ["green", "Later"],
+    ["red", t("inbox.section_urgent")],
+    ["yellow", t("inbox.section_today")],
+    ["green", t("inbox.section_later")],
   ];
   let any = false;
   for (const [key, label] of sectionDefs) {
@@ -412,7 +412,7 @@ function renderInboxList() {
     any = true;
     const header = document.createElement("div");
     header.className = "inbox-section-label";
-    header.textContent = `${label} · ${list.length}`;
+    header.textContent = t("inbox.section_count", { label, count: list.length });
     el.inboxList.appendChild(header);
     for (const task of list) {
       el.inboxList.appendChild(buildTaskRow(task));
@@ -422,7 +422,7 @@ function renderInboxList() {
   if (!any) {
     const p = document.createElement("p");
     p.className = "empty-hint";
-    p.textContent = state.tasks.length === 0 ? "No open tasks." : "No tasks match your search.";
+    p.textContent = state.tasks.length === 0 ? t("inbox.no_open_tasks") : t("inbox.no_search_match");
     el.inboxList.appendChild(p);
   }
 
@@ -454,7 +454,7 @@ async function markTaskDone(taskId) {
   try {
     await postJSON(`/api/tasks/${encodeURIComponent(taskId)}/done`, {});
   } catch (err) {
-    showToast(`Could not mark done: ${err.message}`);
+    showToast(t("inbox.mark_done_failed_toast", { error: err.message }));
     return;
   }
   const idx = state.visibleOrder.indexOf(taskId);
@@ -499,14 +499,14 @@ el.backBtn.addEventListener("click", showInboxScene);
 function renderTaskMeta(task) {
   el.taskMeta.innerHTML = "";
   const chips = [
-    `urgency ${task.urgency}`,
-    `importance ${task.importance}`,
+    t("task.meta_urgency", { value: task.urgency }),
+    t("task.meta_importance", { value: task.importance }),
     task.environment,
     task.category,
-    task.priority_source === "manual" ? "priority: manual" : "priority: auto",
+    task.priority_source === "manual" ? t("task.meta_priority_manual") : t("task.meta_priority_auto"),
   ];
   if (task.clients_affected && task.clients_affected.length) {
-    chips.push(`clients: ${task.clients_affected.join(", ")}`);
+    chips.push(t("task.meta_clients_affected", { list: task.clients_affected.join(", ") }));
   }
   for (const c of chips) {
     const span = document.createElement("span");
@@ -517,8 +517,8 @@ function renderTaskMeta(task) {
   if (task.requires_user_decision) {
     const span = document.createElement("span");
     span.className = "chip chip-needs-you";
-    span.textContent = "needs your decision";
-    span.title = "Someone explicitly asked you personally to decide/confirm/verify something — held for you, never auto-closed or muted.";
+    span.textContent = t("task.meta_needs_decision");
+    span.title = t("task.meta_needs_decision_title");
     el.taskMeta.appendChild(span);
   }
 }
@@ -536,7 +536,11 @@ function renderAutoClosedBanner(task) {
     return;
   }
   el.autoClosedBanner.hidden = false;
-  el.autoClosedText.textContent = `Auto-closed while you were away: ${task.auto_closed_reason}`;
+  // NOTE (out-of-scope Python string, not fixed here): task.auto_closed_reason
+  // is composed server-side in main.py's `_maybe_auto_close_task` (a fixed
+  // English f-string) and passed through untranslated -- only the wrapper
+  // phrase around it is localized.
+  el.autoClosedText.textContent = t("task.auto_closed_prefix", { reason: task.auto_closed_reason });
 }
 
 el.reopenBtn.addEventListener("click", async () => {
@@ -544,10 +548,10 @@ el.reopenBtn.addEventListener("click", async () => {
   try {
     await postJSON(`/api/tasks/${encodeURIComponent(state.currentTaskId)}/reopen`, {});
   } catch (err) {
-    showToast(`Could not reopen: ${err.message}`);
+    showToast(t("task.reopen_failed_toast", { error: err.message }));
     return;
   }
-  showToast("Task reopened.");
+  showToast(t("task.reopen_success_toast"));
   await loadTaskDetail(state.currentTaskId);
   refreshTasks().catch(() => {});
 });
@@ -564,11 +568,11 @@ async function loadProjectSuggestion(taskId, container) {
   const projectId = suggestion.project_id ?? suggestion.id;
   const hint = document.createElement("span");
   hint.className = "inline-suggestion";
-  hint.textContent = `Project: ${name}? `;
+  hint.textContent = t("task.project_suggestion_hint", { name });
   const accept = document.createElement("button");
   accept.type = "button";
   accept.className = "link-btn";
-  accept.textContent = "Accept";
+  accept.textContent = t("common.accept");
   accept.addEventListener("click", () => assignProject(taskId, projectId));
   hint.appendChild(accept);
   container.appendChild(hint);
@@ -579,20 +583,20 @@ async function assignProject(taskId, projectId) {
   try {
     result = await postJSON(`/api/tasks/${encodeURIComponent(taskId)}/project`, { project_id: projectId });
   } catch (err) {
-    showToast(`Could not set project: ${err.message}`);
+    showToast(t("task.project_set_failed_toast", { error: err.message }));
     return;
   }
   if (result && result.session_restart_required) {
     const ok = await showConfirm(
-      "This task already has a session in a different folder. Restart it in the new project?",
-      { confirmLabel: "Yes", cancelLabel: "No" }
+      t("task.project_restart_confirm"),
+      { confirmLabel: t("task.project_restart_confirm_yes"), cancelLabel: t("task.project_restart_confirm_no") }
     );
     if (ok) {
       try {
         await postJSON(`/api/tasks/${encodeURIComponent(taskId)}/restart_session`, {});
-        showToast("Session restarted in the new project.");
+        showToast(t("task.project_restart_success_toast"));
       } catch (err) {
-        showToast(`Restart failed: ${err.message}`);
+        showToast(t("task.project_restart_failed_toast", { error: err.message }));
       }
     }
   }
@@ -609,7 +613,7 @@ async function toggleProjectDropdown(e, task) {
   const popover = document.createElement("div");
   popover.className = "popover";
   popover.dataset.owner = "project";
-  popover.textContent = "Loading projects…";
+  popover.textContent = t("task.project_loading");
   document.body.appendChild(popover);
   positionPopover(popover, e.currentTarget);
   state.openPopover = popover;
@@ -618,14 +622,14 @@ async function toggleProjectDropdown(e, task) {
   try {
     projects = await getJSON("/api/projects");
   } catch (err) {
-    popover.textContent = `Projects unavailable: ${err.message}`;
+    popover.textContent = t("task.project_unavailable", { error: err.message });
     return;
   }
   popover.innerHTML = "";
   const noneOpt = document.createElement("button");
   noneOpt.type = "button";
   noneOpt.className = "popover-item";
-  noneOpt.textContent = "No project";
+  noneOpt.textContent = t("task.project_none");
   noneOpt.addEventListener("click", () => {
     closeAllPopovers();
     assignProject(task.id, null);
@@ -650,7 +654,7 @@ function renderProjectControl(task) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "chip-btn project-chip";
-  btn.textContent = task.project_name || "No project";
+  btn.textContent = task.project_name || t("task.project_none");
   btn.addEventListener("click", (e) => toggleProjectDropdown(e, task));
   container.appendChild(btn);
 
@@ -673,9 +677,9 @@ async function toggleClaudeModeDropdown(e, task) {
   state.openPopover = popover;
 
   const modes = [
-    ["auto", "Auto"],
-    ["on_demand", "On demand"],
-    ["private", "\u{1F512} Private"],
+    ["auto", t("task.claude_mode_auto")],
+    ["on_demand", t("task.claude_mode_on_demand")],
+    ["private", t("task.claude_mode_private")],
   ];
   for (const [value, label] of modes) {
     const opt = document.createElement("button");
@@ -687,7 +691,7 @@ async function toggleClaudeModeDropdown(e, task) {
       try {
         await postJSON(`/api/tasks/${encodeURIComponent(task.id)}/claude_mode`, { mode: value });
       } catch (err) {
-        showToast(`Could not set mode: ${err.message}`);
+        showToast(t("task.claude_mode_set_failed_toast", { error: err.message }));
         return;
       }
       if (state.currentTaskId === task.id) await loadTaskDetail(task.id);
@@ -750,15 +754,15 @@ function renderRelated(taskId, related) {
 
     const mergeBtn = document.createElement("button");
     mergeBtn.type = "button";
-    mergeBtn.textContent = "Merge";
+    mergeBtn.textContent = t("task.related_merge_button");
     mergeBtn.addEventListener("click", async () => {
       try {
         await postJSON(`/api/tasks/${encodeURIComponent(taskId)}/merge`, { other_task_id: r.task_id });
-        showToast(`Merged "${r.title}" into this task`);
+        showToast(t("task.related_merge_toast", { title: r.title }));
         await refreshTasks();
         await loadTaskDetail(taskId);
       } catch (err) {
-        showToast(`Merge failed: ${err.message}`);
+        showToast(t("task.related_merge_failed_toast", { error: err.message }));
       }
     });
     actions.appendChild(mergeBtn);
@@ -766,7 +770,7 @@ function renderRelated(taskId, related) {
     const dismissBtn = document.createElement("button");
     dismissBtn.type = "button";
     dismissBtn.className = "secondary";
-    dismissBtn.textContent = "Not related";
+    dismissBtn.textContent = t("task.related_not_related_button");
     dismissBtn.addEventListener("click", async () => {
       try {
         await postJSON(
@@ -775,7 +779,7 @@ function renderRelated(taskId, related) {
         );
         await loadRelated(taskId);
       } catch (err) {
-        showToast(`Could not dismiss: ${err.message}`);
+        showToast(t("task.related_dismiss_failed_toast", { error: err.message }));
       }
     });
     actions.appendChild(dismissBtn);
@@ -802,11 +806,11 @@ function renderAttachment(att) {
   span.className = "attachment";
   if (att.kind === "audio") {
     // No playable URL surfaced yet for this attachment — fall back to a label.
-    span.textContent = "[audio attachment]";
+    span.textContent = t("task.attachment_audio");
   } else if (att.kind === "image") {
-    span.textContent = "[image attachment]";
+    span.textContent = t("task.attachment_image");
   } else {
-    span.textContent = "[file attachment]";
+    span.textContent = t("task.attachment_file");
   }
   return span;
 }
@@ -866,7 +870,7 @@ async function addReaction(msg, emoji, container) {
     entry.authors = (entry.authors || []).filter((a) => a !== LOCAL_REACTION_AUTHOR);
     if (entry.count <= 0) msg.reactions = msg.reactions.filter((r) => r !== entry);
     renderReactionsBlock(container, msg);
-    showToast(`Could not add reaction: ${err.message}`);
+    showToast(t("task.reaction_add_failed_toast", { error: err.message }));
   }
 }
 
@@ -893,7 +897,7 @@ async function removeReaction(msg, emoji, container) {
       msg.reactions.push({ emoji, count: 1, authors: [LOCAL_REACTION_AUTHOR] });
     }
     renderReactionsBlock(container, msg);
-    showToast(`Could not remove reaction: ${err.message}`);
+    showToast(t("task.reaction_remove_failed_toast", { error: err.message }));
   }
 }
 
@@ -922,7 +926,7 @@ function renderReactionPickerContents(popover, msg, container, frequent, expande
     const moreBtn = document.createElement("button");
     moreBtn.type = "button";
     moreBtn.className = "popover-item more-btn";
-    moreBtn.textContent = "More…";
+    moreBtn.textContent = t("common.more");
     moreBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       renderReactionPickerContents(popover, msg, container, frequent, true);
@@ -946,7 +950,7 @@ async function openReactionPicker(e, msg, container) {
   const popover = document.createElement("div");
   popover.className = "popover reaction-popover";
   popover.dataset.owner = owner;
-  popover.textContent = "Loading…";
+  popover.textContent = t("common.loading");
   document.body.appendChild(popover);
   positionPopover(popover, e.currentTarget);
   state.openPopover = popover;
@@ -966,7 +970,7 @@ function renderReactionsBlock(wrap, msg) {
     pill.className = "reaction-pill" + (mine ? " mine" : "");
     pill.textContent = `${r.emoji} ${r.count}`;
     pill.title = mine
-      ? "Remove your reaction"
+      ? t("task.reaction_remove_title")
       : r.authors && r.authors.length
       ? r.authors.join(", ")
       : "";
@@ -983,8 +987,8 @@ function renderReactionsBlock(wrap, msg) {
   const addBtn = document.createElement("button");
   addBtn.type = "button";
   addBtn.className = "reaction-add-btn";
-  addBtn.title = "Add reaction";
-  addBtn.setAttribute("aria-label", "Add reaction");
+  addBtn.title = t("task.reaction_add_title");
+  addBtn.setAttribute("aria-label", t("task.reaction_add_aria"));
   addBtn.textContent = "+";
   addBtn.addEventListener("click", (e) => openReactionPicker(e, msg, wrap));
   wrap.appendChild(addBtn);
@@ -1036,10 +1040,10 @@ function buildMessageRow(msg, thread) {
   const stateClass = msg.new ? "state-new" : msg.read_in_source ? "state-read" : "state-seen";
   stateDot.className = `tl-state-dot ${stateClass}`;
   stateDot.title = msg.new
-    ? "new — not opened in this UI yet"
+    ? t("task.state_new_title")
     : msg.read_in_source
-    ? "read at the source"
-    : "seen in UI, not read at the source";
+    ? t("task.state_read_title")
+    : t("task.state_seen_title");
   head.appendChild(stateDot);
 
   if (msg.deep_link) {
@@ -1048,7 +1052,7 @@ function buildMessageRow(msg, thread) {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.className = "tl-deep-link";
-    link.title = "open at source";
+    link.title = t("task.deep_link_title");
     link.textContent = "↗";
     head.appendChild(link);
   }
@@ -1076,7 +1080,7 @@ function buildTurnRow(turn) {
 
   const label = document.createElement("span");
   label.className = "tl-turn-label";
-  label.textContent = turn.role === "assistant" ? "✳ Claude" : "→ Claude";
+  label.textContent = turn.role === "assistant" ? t("task.turn_assistant_label") : t("task.turn_user_label");
   head.appendChild(label);
 
   const time = document.createElement("span");
@@ -1087,7 +1091,7 @@ function buildTurnRow(turn) {
 
   const originChip = document.createElement("span");
   originChip.className = "origin-chip";
-  originChip.textContent = turn.origin === "daemon_batch" ? "daemon" : "interactive";
+  originChip.textContent = turn.origin === "daemon_batch" ? t("task.turn_origin_daemon") : t("task.turn_origin_interactive");
   head.appendChild(originChip);
 
   const rl = routeLabel(turn.route);
@@ -1102,8 +1106,8 @@ function buildTurnRow(turn) {
     const speakBtn = document.createElement("button");
     speakBtn.type = "button";
     speakBtn.className = "icon-btn turn-speak-btn";
-    speakBtn.title = "Play as voice";
-    speakBtn.setAttribute("aria-label", "Play this turn as voice");
+    speakBtn.title = t("task.turn_speak_title");
+    speakBtn.setAttribute("aria-label", t("task.turn_speak_aria"));
     speakBtn.textContent = "\u{1F50A}";
     speakBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1151,7 +1155,7 @@ function renderTimeline() {
   if (!items.length && !ephemeralCards.length) {
     const p = document.createElement("p");
     p.className = "empty-hint";
-    p.textContent = "Nothing here yet.";
+    p.textContent = t("task.nothing_here_yet");
     el.timeline.appendChild(p);
     return;
   }
@@ -1183,7 +1187,7 @@ function appendReplyDraftCard(result, originalText) {
 
   const label = document.createElement("div");
   label.className = "reply-draft-label";
-  label.textContent = `Reply draft — outbox #${result.outbox_id}`;
+  label.textContent = t("task.reply_draft_label", { id: result.outbox_id });
   card.appendChild(label);
 
   const textarea = document.createElement("textarea");
@@ -1197,27 +1201,27 @@ function appendReplyDraftCard(result, originalText) {
 
   const sendBtn = document.createElement("button");
   sendBtn.type = "button";
-  sendBtn.textContent = "Send";
+  sendBtn.textContent = t("common.send");
   sendBtn.addEventListener("click", () => {
-    showToast("Sending isn't wired up yet — use the MCP send_reply tool for now.");
+    showToast(t("task.reply_send_not_wired_toast"));
   });
 
   let editing = false;
   const editBtn = document.createElement("button");
   editBtn.type = "button";
   editBtn.className = "secondary";
-  editBtn.textContent = "Edit";
+  editBtn.textContent = t("common.edit");
   editBtn.addEventListener("click", () => {
     editing = !editing;
     textarea.readOnly = !editing;
-    editBtn.textContent = editing ? "Save" : "Edit";
+    editBtn.textContent = editing ? t("common.save") : t("common.edit");
     if (editing) textarea.focus();
   });
 
   const cancelBtn = document.createElement("button");
   cancelBtn.type = "button";
   cancelBtn.className = "secondary";
-  cancelBtn.textContent = "Cancel";
+  cancelBtn.textContent = t("common.cancel");
   cancelBtn.addEventListener("click", () => card.remove());
 
   actions.appendChild(sendBtn);
@@ -1249,7 +1253,10 @@ async function playVoiceReply(text, btn) {
     });
     if (resp.status === 403) {
       const body = await resp.json().catch(() => ({}));
-      showToast(body.detail || "Voice replies are disabled.");
+      // body.detail (when present) is a Python-generated string from the
+      // backend (out-of-scope Python string, not fixed here) -- only the
+      // JS-side fallback is a translated UI-chrome string.
+      showToast(body.detail || t("task.voice_reply_disabled_toast"));
       return;
     }
     if (!resp.ok) {
@@ -1261,17 +1268,17 @@ async function playVoiceReply(text, btn) {
     if (contentType.includes("application/json")) {
       const data = await resp.json();
       url = data.url || data.path;
-      if (!url) throw new Error("Response had no audio URL");
+      if (!url) throw new Error(t("task.voice_reply_no_url"));
     } else {
       const blob = await resp.blob();
       url = URL.createObjectURL(blob);
     }
     const audio = new Audio(url);
     await audio.play().catch(() => {
-      showToast("Audio ready, but the browser blocked autoplay — try again after interacting with the page.");
+      showToast(t("task.voice_autoplay_blocked_toast"));
     });
   } catch (err) {
-    showToast(`Voice reply failed: ${err.message}`);
+    showToast(t("task.voice_reply_failed_toast", { error: err.message }));
   } finally {
     btn.disabled = false;
     btn.textContent = original;
@@ -1322,14 +1329,14 @@ async function toggleVoiceRecording() {
     return;
   }
   if (!supportsRecording()) {
-    showToast("Voice recording isn't supported in this browser.");
+    showToast(t("task.mic_unsupported_toast"));
     return;
   }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (err) {
-    showToast(`Microphone access denied: ${err.message}`);
+    showToast(t("task.mic_denied_toast", { error: err.message }));
     return;
   }
   recordedChunks = [];
@@ -1337,25 +1344,25 @@ async function toggleVoiceRecording() {
   try {
     recorder = new MediaRecorder(stream);
   } catch (err) {
-    stream.getTracks().forEach((t) => t.stop());
-    showToast(`Could not start recording: ${err.message}`);
+    stream.getTracks().forEach((tr) => tr.stop());
+    showToast(t("task.mic_start_failed_toast", { error: err.message }));
     return;
   }
   recorder.addEventListener("dataavailable", (e) => {
     if (e.data && e.data.size > 0) recordedChunks.push(e.data);
   });
   recorder.addEventListener("stop", () => {
-    stream.getTracks().forEach((t) => t.stop());
+    stream.getTracks().forEach((tr) => tr.stop());
     el.micBtn.classList.remove("recording");
     el.micBtn.textContent = "\u{1F3A4}";
-    el.micBtn.title = "Record voice message";
+    el.micBtn.title = t("task.mic_record_title");
     const taskId = state.currentTaskId;
     const mimeType = recorder.mimeType || "audio/webm";
     const blob = new Blob(recordedChunks, { type: mimeType });
     activeRecorder = null;
     recordedChunks = [];
     if (!blob.size) {
-      showToast("No audio captured.");
+      showToast(t("task.voice_no_audio"));
       return;
     }
     if (taskId) submitVoiceMessage(taskId, blob);
@@ -1364,7 +1371,7 @@ async function toggleVoiceRecording() {
   recorder.start();
   el.micBtn.classList.add("recording");
   el.micBtn.textContent = "⏹️";
-  el.micBtn.title = "Stop recording";
+  el.micBtn.title = t("task.mic_stop_title");
 }
 
 function extensionForMime(mimeType) {
@@ -1375,7 +1382,7 @@ function extensionForMime(mimeType) {
 }
 
 async function submitVoiceMessage(taskId, blob) {
-  showVoiceStatus("Transcribing…");
+  showVoiceStatus(t("task.voice_transcribing"));
   const form = new FormData();
   // Field name "file" matches the backend's `file: UploadFile = File(...)`
   // parameter on POST /api/tasks/{task_id}/voice_message.
@@ -1394,7 +1401,7 @@ async function submitVoiceMessage(taskId, blob) {
     result = await resp.json();
   } catch (err) {
     hideVoiceStatus();
-    showToast(`Voice message failed: ${err.message}`);
+    showToast(t("task.voice_failed_toast", { error: err.message }));
     return;
   }
   hideVoiceStatus();
@@ -1404,15 +1411,18 @@ async function submitVoiceMessage(taskId, blob) {
   appendVoiceCard(result);
 
   if (result.requires_confirmation) {
-    const ok = await showConfirm(result.reason || "This turn needs confirmation before sending.", {
-      confirmLabel: "Send anyway",
-      cancelLabel: "Cancel",
+    // result.reason (when present) is a Python-generated string from the
+    // backend (out-of-scope Python string, not fixed here) -- only the
+    // JS-side fallback and button labels are translated.
+    const ok = await showConfirm(result.reason || t("task.confirm_needs_confirmation_default"), {
+      confirmLabel: t("task.confirm_send_anyway"),
+      cancelLabel: t("common.cancel"),
     });
     if (ok) await sendTurn(taskId, result.polished_text || result.transcript || "", true);
     return;
   }
   if (result.routed === "agent_task") {
-    showToast("Queued — Claude is working on it…");
+    showToast(t("task.voice_queued_toast"));
     pollForNewTurn(taskId, previousTurnCount);
   }
 }
@@ -1425,29 +1435,29 @@ function appendVoiceCard(result) {
   label.className = "reply-draft-label";
   const routeNote =
     result.routed === "reply"
-      ? `reply draft — outbox #${result.outbox_id}`
+      ? t("task.reply_draft_label", { id: result.outbox_id })
       : result.routed === "agent_task"
-      ? "sent to Claude"
+      ? t("task.voice_route_agent")
       : result.routed === "local_query"
-      ? "sent as a local question"
+      ? t("task.voice_route_local")
       : result.requires_confirmation
-      ? "needs confirmation (private task)"
-      : "voice message";
-  label.textContent = `\u{1F3A4} Voice — ${routeNote}`;
+      ? t("task.voice_route_needs_confirm")
+      : t("task.voice_route_default");
+  label.textContent = t("task.voice_card_label", { route_note: routeNote });
   card.appendChild(label);
 
   const heardLabel = document.createElement("div");
   heardLabel.className = "voice-subhead";
-  heardLabel.textContent = "Heard:";
+  heardLabel.textContent = t("task.voice_heard_label");
   card.appendChild(heardLabel);
   const transcriptBox = document.createElement("div");
   transcriptBox.className = "voice-transcript";
-  transcriptBox.textContent = result.transcript || "(no transcript)";
+  transcriptBox.textContent = result.transcript || t("task.voice_none_transcript");
   card.appendChild(transcriptBox);
 
   const polishedLabel = document.createElement("div");
   polishedLabel.className = "voice-subhead";
-  polishedLabel.textContent = "Polished (editable):";
+  polishedLabel.textContent = t("task.voice_polished_label");
   card.appendChild(polishedLabel);
   const polishedArea = document.createElement("textarea");
   polishedArea.className = "reply-draft-text";
@@ -1457,7 +1467,7 @@ function appendVoiceCard(result) {
   if (result.routed === "local_query" && result.answer) {
     const answerLabel = document.createElement("div");
     answerLabel.className = "voice-subhead";
-    answerLabel.textContent = "Answer:";
+    answerLabel.textContent = t("task.voice_answer_label");
     card.appendChild(answerLabel);
     const answerBody = document.createElement("div");
     answerBody.className = "tl-turn-body";
@@ -1471,9 +1481,9 @@ function appendVoiceCard(result) {
   if (result.routed === "reply") {
     const sendBtn = document.createElement("button");
     sendBtn.type = "button";
-    sendBtn.textContent = "Send";
+    sendBtn.textContent = t("common.send");
     sendBtn.addEventListener("click", () => {
-      showToast("Sending isn't wired up yet — use the MCP send_reply tool for now.");
+      showToast(t("task.reply_send_not_wired_toast"));
     });
     actions.appendChild(sendBtn);
   }
@@ -1481,18 +1491,18 @@ function appendVoiceCard(result) {
   const editResendBtn = document.createElement("button");
   editResendBtn.type = "button";
   editResendBtn.className = "secondary";
-  editResendBtn.textContent = "Edit & resend as text";
+  editResendBtn.textContent = t("task.edit_resend_button");
   editResendBtn.addEventListener("click", () => {
     el.chatInput.value = polishedArea.value;
     el.chatInput.focus();
-    showToast("Copied into the message box — edit, then press Send.");
+    showToast(t("task.edit_resend_toast"));
   });
   actions.appendChild(editResendBtn);
 
   const dismissBtn = document.createElement("button");
   dismissBtn.type = "button";
   dismissBtn.className = "secondary";
-  dismissBtn.textContent = "Dismiss";
+  dismissBtn.textContent = t("common.dismiss");
   dismissBtn.addEventListener("click", () => card.remove());
   actions.appendChild(dismissBtn);
 
@@ -1504,13 +1514,17 @@ function appendVoiceCard(result) {
 el.micBtn.addEventListener("click", toggleVoiceRecording);
 if (!supportsRecording()) {
   el.micBtn.disabled = true;
-  el.micBtn.title = "Voice recording not supported in this browser";
+  // Deferred until catalogues are loaded (this runs at script-parse time,
+  // ahead of I18N.ready) so the title isn't set from an empty catalogue.
+  I18N.ready.then(() => {
+    el.micBtn.title = t("task.mic_unsupported_title");
+  });
 }
 
 // --- task detail loading -------------------------------------------------------
 
 async function loadTaskDetail(taskId) {
-  el.taskTitle.textContent = "Loading…";
+  el.taskTitle.textContent = t("task.loading");
   el.taskMeta.innerHTML = "";
   el.autoClosedBanner.hidden = true;
   el.projectControl.innerHTML = "";
@@ -1521,7 +1535,7 @@ async function loadTaskDetail(taskId) {
   try {
     detail = await getJSON(`/api/tasks/${encodeURIComponent(taskId)}`);
   } catch (err) {
-    el.taskTitle.textContent = "Failed to load task";
+    el.taskTitle.textContent = t("task.failed_to_load");
     showToast(err.message);
     return;
   }
@@ -1592,21 +1606,24 @@ async function sendTurn(taskId, text, confirmPrivate) {
   } catch (err) {
     // e.g. the agent layer not being wired at all (501) — surfaced plainly,
     // never a fake success.
-    showToast(`Not sent: ${err.message}`);
+    showToast(t("task.not_sent_toast", { error: err.message }));
     return;
   }
 
   if (result.routed === "agent_task" && result.requires_confirmation) {
-    const ok = await showConfirm(result.reason || "This turn needs confirmation before sending.", {
-      confirmLabel: "Send anyway",
-      cancelLabel: "Cancel",
+    // result.reason (when present) is a Python-generated string from the
+    // backend (out-of-scope Python string, not fixed here) -- only the
+    // JS-side fallback and button labels are translated.
+    const ok = await showConfirm(result.reason || t("task.confirm_needs_confirmation_default"), {
+      confirmLabel: t("task.confirm_send_anyway"),
+      cancelLabel: t("common.cancel"),
     });
     if (ok) await sendTurn(taskId, text, true);
     return;
   }
 
   if (result.routed === "agent_task") {
-    showToast("Queued — Claude is working on it…");
+    showToast(t("task.voice_queued_toast"));
     pollForNewTurn(taskId, previousTurnCount);
   } else if (result.routed === "reply") {
     appendReplyDraftCard(result, text);
@@ -1624,12 +1641,12 @@ function appendLocalAnswerCard(result) {
 
   const label = document.createElement("div");
   label.className = "reply-draft-label";
-  label.textContent = "→ Gemma";
+  label.textContent = t("task.local_answer_label");
   card.appendChild(label);
 
   const body = document.createElement("div");
   body.className = "tl-turn-body";
-  body.innerHTML = renderMarkdownLite(result.answer || "(no answer)");
+  body.innerHTML = renderMarkdownLite(result.answer || t("task.local_answer_none"));
   card.appendChild(body);
 
   const actions = document.createElement("div");
@@ -1637,7 +1654,7 @@ function appendLocalAnswerCard(result) {
   const dismissBtn = document.createElement("button");
   dismissBtn.type = "button";
   dismissBtn.className = "secondary";
-  dismissBtn.textContent = "Dismiss";
+  dismissBtn.textContent = t("common.dismiss");
   dismissBtn.addEventListener("click", () => card.remove());
   actions.appendChild(dismissBtn);
   card.appendChild(actions);
@@ -1749,8 +1766,8 @@ function maybeNotify(taskId, info, isNewTask) {
   if (info.muted && !info.requires_user_decision) return;
   if (!crossesUrgencyThreshold(info)) return;
 
-  const title = isNewTask ? "New task needs attention" : "Task updated";
-  const body = `urgency ${info.urgency} · ${info.environment} · ${info.category}`;
+  const title = isNewTask ? t("inbox.notify_new_task_title") : t("inbox.notify_updated_title");
+  const body = t("inbox.notify_body", { urgency: info.urgency, environment: info.environment, category: info.category });
 
   if ("Notification" in window && Notification.permission === "granted") {
     new Notification(title, { body, tag: `task-${taskId}` });
@@ -1766,11 +1783,11 @@ function connectEvents() {
 
   es.onopen = () => {
     el.connStatus.className = "conn-status conn-open";
-    el.connStatus.title = "Live updates: connected";
+    el.connStatus.title = t("inbox.conn_connected");
   };
   es.onerror = () => {
     el.connStatus.className = "conn-status conn-closed";
-    el.connStatus.title = "Live updates: disconnected (will retry)";
+    el.connStatus.title = t("inbox.conn_disconnected");
   };
 
   es.onmessage = async (event) => {
@@ -1798,6 +1815,7 @@ function connectEvents() {
 // --- boot ----------------------------------------------------------------------
 
 async function boot() {
+  await I18N.ready; // catalogues loaded (and locale resolved) before any render
   requestNotificationPermission();
   try {
     state.notifyConfig = await getJSON("/api/config").then((c) => c.notifications);
@@ -1807,7 +1825,7 @@ async function boot() {
   try {
     await refreshTasks();
   } catch (err) {
-    el.inboxList.innerHTML = `<p class="empty-hint">Failed to load tasks: ${escapeHtml(err.message)}</p>`;
+    el.inboxList.innerHTML = `<p class="empty-hint">${t("inbox.load_tasks_failed", { error: escapeHtml(err.message) })}</p>`;
   }
   connectEvents();
 }

@@ -334,6 +334,10 @@ class NotificationSettingsRequest(BaseModel):
 
 class ConfigPatchRequest(BaseModel):
     notifications: NotificationSettingsRequest | None = None
+    locale: str | None = None
+    """UI chrome locale code (e.g. "en"), validated against
+    static/locales/registry.json -- the single source of truth for both this
+    validation and static/i18n.js's locale picker (SPEC.md §8)."""
 
 
 class AddReactionRequest(BaseModel):
@@ -369,6 +373,20 @@ class VoiceReplyRequest(BaseModel):
 
 
 # --- priority dot mapping (see module docstring) ----------------------------
+
+
+def _registered_locale_codes(static_dir: Path) -> set[str]:
+    """Reads static/locales/registry.json for the set of valid UI locale
+    codes -- the single source of truth shared with static/i18n.js's locale
+    picker and tests/test_locales.py's parity check (no duplicated hardcoded
+    list here). Missing/unparseable registry degrades to `{"en"}` rather than
+    rejecting every locale PATCH outright."""
+    registry_path = static_dir / "locales" / "registry.json"
+    try:
+        entries = json.loads(registry_path.read_text())
+        return {entry["code"] for entry in entries}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"en"}
 
 
 def priority_dot(urgency: int, environment: str, category: str) -> str:
@@ -480,11 +498,13 @@ def create_app(
             "notifications.prod_action_required_always_notifies",
             config.notifications.prod_action_required_always_notifies,
         )
+        locale = await get_setting(db, "ui.locale", "en")
         return {
             "notifications": {
                 "urgency_threshold": urgency_threshold,
                 "prod_action_required_always_notifies": prod_always_notifies,
-            }
+            },
+            "locale": locale,
         }
 
     @app.patch("/api/config")
@@ -502,6 +522,11 @@ def create_app(
                     "notifications.prod_action_required_always_notifies",
                     body.notifications.prod_action_required_always_notifies,
                 )
+        if body.locale is not None:
+            valid_locales = _registered_locale_codes(static_dir)
+            if body.locale not in valid_locales:
+                raise HTTPException(status_code=400, detail=f"invalid locale: {body.locale!r}")
+            await set_setting(db, "ui.locale", body.locale)
         return await get_config_endpoint(db)
 
     # --- tasks ---------------------------------------------------------------

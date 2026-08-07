@@ -15,14 +15,18 @@
         <h1 class="app-name">quietdesk</h1>
         <div class="search-wrap">
           <input id="searchInput" type="search" class="search-input"
+            data-i18n-placeholder="inbox.search_placeholder"
             placeholder="Search tasks…  (press / or &#8984;K)" autocomplete="off">
         </div>
-        <span id="connStatus" class="conn-status conn-unknown" title="Live updates: connecting…"></span>
-        <a class="icon-btn settings-link" href="/static/settings.html" title="Settings" aria-label="Settings">&#9881;</a>
+        <span id="connStatus" class="conn-status conn-unknown"
+          data-i18n-title="inbox.conn_connecting" title="Live updates: connecting…"></span>
+        <a class="icon-btn settings-link" href="/static/settings.html"
+          data-i18n-title="common.settings_link_title" data-i18n-aria-label="common.settings_link_aria"
+          title="Settings" aria-label="Settings">&#9881;</a>
       </header>
 
       <div id="inboxList" class="inbox-list">
-        <p class="empty-hint">Loading tasks…</p>
+        <p class="empty-hint" data-i18n="inbox.loading_tasks">Loading tasks…</p>
       </div>
     </section>
 
@@ -30,12 +34,14 @@
          without a page reload (client-side state only). -->
     <section id="sceneTask" class="scene scene-task" hidden>
       <header class="task-header">
-        <button id="backBtn" type="button" class="icon-btn back-btn" aria-label="Back to inbox" title="Back (Esc)">&#8592;</button>
+        <button id="backBtn" type="button" class="icon-btn back-btn"
+          data-i18n-aria-label="task.back_aria" data-i18n-title="task.back_title"
+          aria-label="Back to inbox" title="Back (Esc)">&#8592;</button>
         <h2 id="taskTitle" class="task-title-text"></h2>
         <div class="task-header-actions">
           <div id="projectControl" class="header-control"></div>
           <div id="claudeModeControl" class="header-control"></div>
-          <button id="doneBtn" type="button" class="icon-btn done-btn" title="Mark done">&#10003; Done</button>
+          <button id="doneBtn" type="button" class="icon-btn done-btn" data-i18n-title="task.mark_done_title" title="Mark done">&#10003; <span data-i18n="task.done_button">Done</span></button>
         </div>
       </header>
 
@@ -43,11 +49,11 @@
 
       <section id="autoClosedBanner" class="auto-closed-banner" hidden>
         <span id="autoClosedText"></span>
-        <button id="reopenBtn" type="button" class="link-btn">Reopen</button>
+        <button id="reopenBtn" type="button" class="link-btn" data-i18n="task.reopen_button">Reopen</button>
       </section>
 
       <section id="relatedSection" class="related-row" hidden>
-        <span class="related-label">Related</span>
+        <span class="related-label" data-i18n="task.related_label">Related</span>
         <div id="relatedList" class="related-list"></div>
       </section>
 
@@ -56,14 +62,18 @@
       <span id="voiceStatus" class="voice-status" hidden></span>
       <form id="chatForm" class="chat-input-form">
         <textarea id="chatInput" rows="2"
+          data-i18n-placeholder="task.chat_placeholder"
           placeholder="Message about this task — routed automatically (reply / local question / agent task)."></textarea>
-        <button id="micBtn" type="button" class="icon-btn mic-btn" title="Record voice message" aria-label="Record voice message">&#127908;</button>
-        <button type="submit">Send</button>
+        <button id="micBtn" type="button" class="icon-btn mic-btn"
+          data-i18n-title="task.mic_record_title" data-i18n-aria-label="task.mic_record_title"
+          title="Record voice message" aria-label="Record voice message">&#127908;</button>
+        <button type="submit" data-i18n="common.send">Send</button>
       </form>
     </section>
 
   </div>
 
+  <script src="/static/i18n.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

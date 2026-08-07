@@ -22,6 +22,17 @@
 .settings-topbar h1 { font-size: 1.2rem; margin: 0; }
 .back-link { font-size: 0.9rem; }
 
+.locale-picker {
+  margin-left: auto;
+}
+.locale-picker-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--fg-muted, inherit);
+}
+
 .settings-tabs {
   display: flex;
   gap: 0.4rem;

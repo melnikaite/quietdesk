@@ -126,7 +126,8 @@ def test_config_get_returns_app_defaults_with_no_overrides(client: TestClient):
         "notifications": {
             "urgency_threshold": 3,
             "prod_action_required_always_notifies": True,
-        }
+        },
+        "locale": "en",
     }
 
 
@@ -155,6 +156,29 @@ def test_config_patch_both_fields(client: TestClient):
         "notifications": {
             "urgency_threshold": 1,
             "prod_action_required_always_notifies": False,
-        }
+        },
+        "locale": "en",
     }
     assert client.get("/api/config").json() == resp.json()
+
+
+# --- locale (SPEC.md §8: user-selectable UI locale) -------------------------
+
+
+def test_config_patch_locale_round_trips(client: TestClient):
+    resp = client.patch("/api/config", json={"locale": "en"})
+    assert resp.status_code == 200
+    assert resp.json()["locale"] == "en"
+
+    resp = client.get("/api/config")
+    assert resp.json()["locale"] == "en"
+
+
+def test_config_patch_rejects_unknown_locale(client: TestClient):
+    resp = client.patch("/api/config", json={"locale": "xx-not-real"})
+    assert resp.status_code == 400
+
+    # rejected patch must not have persisted -- a subsequent GET still shows
+    # the prior (default) value, not the invalid one.
+    resp = client.get("/api/config")
+    assert resp.json()["locale"] == "en"
