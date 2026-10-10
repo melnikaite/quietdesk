@@ -6,8 +6,8 @@ transcriptions` under a different model name (`config.voice.stt_model`),
 not a separate server. Verified live against the real endpoint (see
 `tests/test_voice_stt.py`'s live smoke test): `GET {base_url}/models` lists
 both the configured chat model (`qwen3-vl-8b-instruct`, previously
-`gemma-4-e4b-it-qat-q4_0`) and `whisper-large-q5_0`, and a multipart
-`POST {base_url}/audio/transcriptions` with `model=whisper-large-q5_0` and a
+`gemma-4-e4b-it-qat-q4_0`) and `parakeet-cpp-tdt-0.6b-v3`, and a multipart
+`POST {base_url}/audio/transcriptions` with `model=parakeet-cpp-tdt-0.6b-v3` and a
 short WAV file returns `{"text": "..."}` (OpenAI's Whisper response shape).
 
 This module deliberately takes a plain `httpx.AsyncClient` rather than an

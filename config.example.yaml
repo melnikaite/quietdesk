@@ -51,7 +51,7 @@ notifications:
   prod_action_required_always_notifies: true
 
 voice:
-  stt_model: whisper-large-q5_0   # served by the same LocalAI instance as llm.base_url, see SPEC.md §9
+  stt_model: parakeet-cpp-tdt-0.6b-v3   # served by the same LocalAI instance as llm.base_url, see SPEC.md §9
   tts_base_url: http://127.0.0.1:9876
   tts_enabled: false               # opt-in only -- see config.py VoiceConfig docstring
   # tts_base_url can be remote too; set QUIETDESK_VOICE__TTS_API_KEY (env

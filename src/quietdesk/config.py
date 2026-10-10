@@ -123,7 +123,7 @@ class VoiceConfig(BaseModel):
     cloned voice via xtts and is a v2+ feature.
     """
 
-    stt_model: str = "whisper-large-q5_0"
+    stt_model: str = "parakeet-cpp-tdt-0.6b-v3"
     tts_base_url: str = "http://127.0.0.1:9876"
     tts_enabled: bool = False
     tts_api_key: SecretStr | None = None
